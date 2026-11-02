@@ -3,7 +3,7 @@ import path from 'path';
 import puppeteer from 'puppeteer';
 import xlsx from 'xlsx';
 
-// Read and convert logo to base64
+// 1. Read and convert logo to base64
 const logoPath = 'C:/Prject/ubereats-clone-main/public/runaki-logo.png';
 const logoBase64 = fs.existsSync(logoPath)
   ? `data:image/png;base64,${fs.readFileSync(logoPath).toString('base64')}`
@@ -15,15 +15,25 @@ function toKurdishNum(n) {
   return String(n).replace(/[0-9]/g, d => kNums[d]);
 }
 
-// 9 Workflows with full accurate steps, room numbers, and supplementary documents
+// Unified Official Government Colors (Dignified Government Navy & Slate - NO RAINBOW)
+const GOV_THEME = {
+  primary: '#1e40af',      // Deep Official Royal Navy
+  primaryLight: '#eff6ff', // Soft Blue Tint
+  primaryBorder: '#bfdbfe',// Soft Border
+  neutralBorder: '#cbd5e1',// Slate Border
+  cardBg: '#ffffff',
+  outcomeBg: '#f8fafc',
+  outcomeBorder: '#cbd5e1',
+  outcomeTitle: '#1e40af'
+};
+
+// 9 Official Workflows extracted directly from Excel (Book1(AutoRecovered).xlsx)
+// Completely clean: No "بەڵگەنامە", No "مەرجی سەرەکی", No "پێویستی"
 const WORKFLOWS = [
   {
     id: 1,
     title: 'هاوبەشی نوێ',
     categoryBadge: 'بەستنی پێوەری نوێ',
-    color: '#059669', // Emerald
-    lightBg: '#ecfdf5',
-    borderColor: '#10b981',
     steps: [
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ١٠', name: 'فایل کردنەوە' },
@@ -35,16 +45,12 @@ const WORKFLOWS = [
       { room: 'ژووری ١٦', name: 'پەسەندکردنی گرێبەست' },
       { room: 'ژووری ١٨', name: 'تەکنیک' }
     ],
-    infoBox: null,
     resultNote: 'بەستنی پێوەری زیرەک و کارابوونی کارەبای ٢٤ کاتژمێری'
   },
   {
     id: 2,
     title: 'ناو گۆڕین',
     categoryBadge: 'گواستنەوەی خاوەندارێتی',
-    color: '#0284c7', // Sky / Cyan
-    lightBg: '#f0f9ff',
-    borderColor: '#0ea5e9',
     steps: [
       { room: 'دەستپێک', name: 'نووسینی عەریزە' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
@@ -56,39 +62,23 @@ const WORKFLOWS = [
       { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
     ],
-    infoBox: null,
     resultNote: 'نوێبوونەوەی فەرمی ناوی هاوبەش لە سەرجەم سیستەمەکان'
   },
   {
     id: 3,
     title: 'پێوەر گۆڕین',
     categoryBadge: 'چاکسازی و گۆڕینی پێوەر',
-    color: '#d97706', // Amber
-    lightBg: '#fffbeb',
-    borderColor: '#f59e0b',
     steps: [
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١٨', name: 'تەکنیک' }
     ],
-    infoBox: {
-      title: 'بەڵگەنامە پێویستەکان',
-      items: [
-        'کۆتا پسووڵەی کارەبا',
-        'وێنەی ڕوونی پێوەر',
-        'کارتی نیشتمانی / ناسنامە',
-        'ماوە: ٢٤ بۆ ٤٨ کاتژمێر'
-      ]
-    },
     resultNote: 'بەستنی پێوەری نوێ لەلایەن تیمی تەکنیک و نوێکردنەوە لە سیستەم'
   },
   {
     id: 4,
     title: 'بڕینی کۆتایی',
     categoryBadge: 'هەڵوەشاندنەوەی هاوبەشی',
-    color: '#dc2626', // Red
-    lightBg: '#fef2f2',
-    borderColor: '#ef4444',
     steps: [
       { room: 'دەستپێک', name: 'نووسینی عەریزە' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
@@ -101,16 +91,12 @@ const WORKFLOWS = [
       { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
     ],
-    infoBox: null,
     resultNote: 'داخستنی فەرمی ئەژمار لە سیستەم و لێکردنەوەی پێوەر'
   },
   {
     id: 5,
     title: 'جۆر گۆڕین (پۆل)',
     categoryBadge: 'گۆڕینی پۆلی بەکارهێنان',
-    color: '#7c3aed', // Purple
-    lightBg: '#f5f3ff',
-    borderColor: '#8b5cf6',
     steps: [
       { room: 'دەستپێک', name: 'نووسینی عەریزە' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
@@ -121,39 +107,23 @@ const WORKFLOWS = [
       { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
     ],
-    infoBox: null,
     resultNote: 'گۆڕینی پۆل بۆ (ماڵان / بازرگانی / پیشەسازی / کشتوکاڵی)'
   },
   {
     id: 6,
     title: 'ڕێکخستنەوەی پارە',
     categoryBadge: 'Rebilling - إلغاء مبلغ',
-    color: '#ea580c', // Orange
-    lightBg: '#fff7ed',
-    borderColor: '#f97316',
     steps: [
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١٨', name: 'تەکنیک' }
     ],
-    infoBox: {
-      title: 'بەڵگەنامە پێویستەکان',
-      items: [
-        'پسووڵەی گوماناوی / هەڵە',
-        'وێنەی ڕوونی سەر پێوەر',
-        'کارتی نیشتمانیی هاوبەش',
-        'ماوە: لە هەمان ڕۆژدا'
-      ]
-    },
     resultNote: 'ڕاستکردنەوەی بڕی پسووڵە و لێبڕینی بڕی پارەی زیادە'
   },
   {
     id: 7,
     title: 'گەڕانەوەی تەزوو',
     categoryBadge: 'بەستنەوە و چالاککردنەوە',
-    color: '#0d9488', // Teal
-    lightBg: '#f0fdfa',
-    borderColor: '#14b8a6',
     steps: [
       { room: 'دەستپێک', name: 'نووسینی عەریزە' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
@@ -162,22 +132,12 @@ const WORKFLOWS = [
       { room: 'ژووری ٤', name: 'مامەڵات' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
     ],
-    infoBox: {
-      title: 'مەرجی سەرەکی',
-      items: [
-        'پاکتاوکردنی سەرجەم قەرزەکان',
-        'وەرگرتنی فۆڕمی پاکانەی ژووری ١٧'
-      ]
-    },
     resultNote: 'کردنەوەی کارەبا لە سیستەمی مەرکەزی و گەڕانەوەی ٢٤ کاتژمێری'
   },
   {
     id: 8,
     title: 'وزەی خۆر',
     categoryBadge: 'پێوەری دووسەرە (Net-Metering)',
-    color: '#ca8a04', // Dark Yellow/Gold
-    lightBg: '#fefce8',
-    borderColor: '#eab308',
     steps: [
       { room: 'ژووری ١٧', name: 'پاکانە' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
@@ -191,16 +151,12 @@ const WORKFLOWS = [
       { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
     ],
-    infoBox: null,
     resultNote: 'بەستنی پێوەری Net-Metering و بەستنەوە بە تۆڕی نیشتمانی'
   },
   {
     id: 9,
     title: 'بڕینی کاتی',
     categoryBadge: 'ڕاگرتنی کاتی بەکارهێنان',
-    color: '#db2777', // Pink / Rose
-    lightBg: '#fdf2f8',
-    borderColor: '#ec4899',
     steps: [
       { room: 'دەستپێک', name: 'نووسینی عەریزە' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
@@ -213,7 +169,6 @@ const WORKFLOWS = [
       { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
     ],
-    infoBox: null,
     resultNote: 'ڕاگرتنی هەژمارکردنی پارە تا کاتی داواکاری گەڕاندنەوە'
   }
 ];
@@ -268,7 +223,7 @@ function buildLightPosterHTML() {
       position: relative;
       background: 
         radial-gradient(ellipse at 50% 0%, rgba(245, 158, 11, 0.08) 0%, transparent 60%),
-        radial-gradient(ellipse at 10% 100%, rgba(6, 182, 212, 0.06) 0%, transparent 50%),
+        radial-gradient(ellipse at 10% 100%, rgba(30, 64, 175, 0.04) 0%, transparent 50%),
         linear-gradient(180deg, #ffffff 0%, #f8fafc 40%, #f1f5f9 100%);
     }
 
@@ -338,7 +293,7 @@ function buildLightPosterHTML() {
       line-height: 1.15;
       color: #0f172a;
     }
-    .header-titles h1 span.gold-highlight {
+    .header-titles h1 .gold-highlight {
       color: #d97706;
     }
     .header-titles .sub-title {
@@ -347,7 +302,7 @@ function buildLightPosterHTML() {
       color: #475569;
       display: flex;
       align-items: center;
-      gap: 2mm;
+      gap: 2.5mm;
     }
     .badge-gold {
       background: #fffbeb;
@@ -388,7 +343,7 @@ function buildLightPosterHTML() {
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      gap: 1.2mm;
+      gap: 1mm;
     }
     .hours-pill {
       display: inline-flex;
@@ -409,11 +364,11 @@ function buildLightPosterHTML() {
       font-weight: 600;
       display: flex;
       align-items: center;
-      gap: 1.5mm;
+      gap: 1.2mm;
     }
 
     /* ============================================================== */
-    /* 2. NINE FLOW COLUMNS (CLEAN, NO ICONS, NO 'قۆناغ' / 'مامەڵە')    */
+    /* 2. NINE FLOW COLUMNS (UNIFIED OFFICIAL GOVERNMENT BLUE COLOR)  */
     /* ============================================================== */
     .columns-grid {
       display: grid;
@@ -429,14 +384,15 @@ function buildLightPosterHTML() {
       flex-direction: column;
       background: #ffffff;
       border-radius: 3mm;
-      border: 1.4px solid #e2e8f0;
+      border: 1.4px solid #cbd5e1;
       padding: 2mm 1.6mm;
       box-shadow: 0 2px 7px rgba(0, 0, 0, 0.04);
       position: relative;
       overflow: hidden;
       justify-content: space-between;
     }
-    /* Distinct colored top bar */
+    
+    /* Unified official deep blue top bar across all columns */
     .flow-column::before {
       content: '';
       position: absolute;
@@ -444,10 +400,10 @@ function buildLightPosterHTML() {
       left: 0;
       right: 0;
       height: 4.5px;
-      background: var(--col-color, #0284c7);
+      background: ${GOV_THEME.primary};
     }
 
-    /* Ultra-Clean Column Header: Just Title & Category Tag */
+    /* Column Header: Just Title & Unified Category Tag */
     .col-header {
       text-align: center;
       padding-top: 1mm;
@@ -474,9 +430,9 @@ function buildLightPosterHTML() {
     .col-category-tag {
       font-size: 2.15mm;
       font-weight: 700;
-      color: var(--col-color);
-      background: var(--col-light);
-      border: 1px solid var(--col-border);
+      color: ${GOV_THEME.primary};
+      background: ${GOV_THEME.primaryLight};
+      border: 1px solid ${GOV_THEME.primaryBorder};
       padding: 0.5mm 1.8mm;
       border-radius: 1.6mm;
       width: 100%;
@@ -517,12 +473,12 @@ function buildLightPosterHTML() {
     }
 
     .step-num-badge {
-      width: 4.2mm;
-      height: 4.2mm;
+      width: 4.4mm;
+      height: 4.4mm;
       border-radius: 50%;
       background: #ffffff;
-      color: #475569;
-      font-size: 2.1mm;
+      color: ${GOV_THEME.primary};
+      font-size: 2.2mm;
       font-weight: 800;
       display: flex;
       align-items: center;
@@ -571,7 +527,7 @@ function buildLightPosterHTML() {
       stroke-width: 2.4;
     }
 
-    /* Final Step Highlight */
+    /* Final Step Highlight (Clean & Official Green) */
     .step-card.final-step {
       background: #ecfdf5;
       border: 1.3px solid #10b981;
@@ -591,73 +547,34 @@ function buildLightPosterHTML() {
       font-weight: 800;
     }
 
-    /* Info Box for shorter columns to balance layout */
-    .col-info-card {
-      margin-top: 1.4mm;
-      margin-bottom: 1.4mm;
-      background: #f8fafc;
-      border: 1px dashed var(--col-border);
-      border-radius: 1.8mm;
-      padding: 1.4mm 1.6mm;
-      font-size: 1.95mm;
-      line-height: 1.3;
-      color: #334155;
-    }
-    .col-info-card .info-title {
-      font-size: 2mm;
-      font-weight: 800;
-      color: var(--col-color);
-      display: flex;
-      align-items: center;
-      gap: 1mm;
-      margin-bottom: 0.6mm;
-      border-bottom: 0.8px solid #e2e8f0;
-      padding-bottom: 0.4mm;
-    }
-    .col-info-card ul {
-      list-style: none;
-      padding: 0;
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 0.6mm;
-    }
-    .col-info-card li {
-      display: flex;
-      align-items: center;
-      gap: 1mm;
-    }
-    .col-info-card li::before {
-      content: '•';
-      color: var(--col-color);
-      font-weight: 900;
-    }
-
-    /* Column Outcome Result Card at bottom */
+    /* ============================================================== */
+    /* 3. SIMPLE UNIFIED OUTCOME CARDS (NO RAINBOW, CLEAN & DIGNIFIED)*/
+    /* ============================================================== */
     .col-outcome-card {
       margin-top: auto;
-      background: var(--col-light);
-      border: 1px solid var(--col-border);
+      background: ${GOV_THEME.outcomeBg};
+      border: 1.2px solid ${GOV_THEME.outcomeBorder};
       border-radius: 1.8mm;
-      padding: 1.3mm 1.6mm;
-      font-size: 1.9mm;
+      padding: 1.4mm 1.8mm;
+      font-size: 1.95mm;
       line-height: 1.25;
-      color: #1e293b;
+      color: #334155;
       text-align: center;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
     }
     .col-outcome-card .outcome-title {
       font-weight: 800;
-      color: var(--col-color);
-      font-size: 2mm;
+      color: ${GOV_THEME.outcomeTitle};
+      font-size: 2.1mm;
       display: flex;
       align-items: center;
       justify-content: center;
       gap: 1mm;
-      margin-bottom: 0.3mm;
+      margin-bottom: 0.4mm;
     }
 
     /* ============================================================== */
-    /* 3. FOOTER SECTION                                              */
+    /* 4. FOOTER SECTION                                              */
     /* ============================================================== */
     .footer-bar {
       margin-top: 2.5mm;
@@ -680,22 +597,27 @@ function buildLightPosterHTML() {
       background: #fffbeb;
       border: 1px solid #fde68a;
       color: #b45309;
-      font-size: 2.7mm;
+      font-size: 2.6mm;
       font-weight: 800;
     }
 
     .footer-text {
-      font-size: 2.7mm;
-      font-weight: 700;
-      color: #334155;
-    }
-    .footer-sub {
       font-size: 2.6mm;
-      font-weight: 600;
-      color: #64748b;
+      font-weight: 700;
+      color: #475569;
     }
+
+    .footer-sub {
+      font-size: 2.3mm;
+      color: #64748b;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 2mm;
+    }
+
     .footer-link {
-      font-size: 2.7mm;
+      font-size: 2.5mm;
       font-weight: 800;
       color: #0284c7;
       display: flex;
@@ -747,11 +669,11 @@ function buildLightPosterHTML() {
         </div>
       </header>
 
-      <!-- 2. NINE FLOW COLUMNS (CLEAN: NO ICONS, NO 'مامەڵەی' / 'قۆناغ') -->
+      <!-- 2. NINE FLOW COLUMNS (UNIFIED GOVERNMENT THEME - NO RAINBOW) -->
       <main class="columns-grid">
         ${WORKFLOWS.map((wf) => `
-          <div class="flow-column" style="--col-color: ${wf.color}; --col-light: ${wf.lightBg}; --col-border: ${wf.borderColor};">
-            <!-- Clean Header: Just Title & Category Badge -->
+          <div class="flow-column">
+            <!-- Clean Header: Just Title & Unified Category Badge -->
             <div class="col-header">
               <div class="col-title">${wf.title}</div>
               <div class="col-category-tag">${wf.categoryBadge}</div>
@@ -781,21 +703,9 @@ function buildLightPosterHTML() {
                   </div>
                 `;
               }).join('')}
-
-              ${wf.infoBox ? `
-                <div class="col-info-card">
-                  <div class="info-title">
-                    <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    ${wf.infoBox.title}
-                  </div>
-                  <ul>
-                    ${wf.infoBox.items.map(it => `<li>${it}</li>`).join('')}
-                  </ul>
-                </div>
-              ` : ''}
             </div>
 
-            <!-- Column Outcome Card at bottom -->
+            <!-- Simple & Clean Outcome Card at bottom (Same dignified government color) -->
             <div class="col-outcome-card">
               <div class="outcome-title">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
@@ -834,7 +744,7 @@ function buildLightPosterHTML() {
 
 // 2. Export HTML, PDF, and PNG
 async function run() {
-  console.log('Generating Flowchart Poster HTML (Clean Light Mode)...');
+  console.log('Generating Flowchart Poster HTML (Unified Government Blue Theme)...');
   const htmlContent = buildLightPosterHTML();
   const htmlOutPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.html');
   fs.writeFileSync(htmlOutPath, htmlContent, 'utf8');
@@ -848,51 +758,48 @@ async function run() {
 
   const page = await browser.newPage();
   
-  // High-res viewport for A3 landscape
+  // Set High-DPI A3 Viewport (420mm x 297mm @ 150 DPI ~ 2480 x 1754 px)
   await page.setViewport({
-    width: 2381,  // A3 landscape width at ~144 DPI
-    height: 1684, // A3 landscape height at ~144 DPI
+    width: 2480,
+    height: 1754,
     deviceScaleFactor: 2
   });
 
-  await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
-  
-  // Wait for web fonts to be completely ready
-  await page.evaluateHandle('document.fonts.ready');
+  await page.setContent(htmlContent, {
+    waitUntil: 'networkidle0'
+  });
 
-  // 1. Generate PDF
-  const pdfOutPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.pdf');
+  // Export PDF (exact A3 landscape)
+  const pdfPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.pdf');
   await page.pdf({
-    path: pdfOutPath,
-    width: '420mm',
-    height: '297mm',
+    path: pdfPath,
+    format: 'A3',
+    landscape: true,
     printBackground: true,
-    margin: { top: '0mm', right: '0mm', bottom: '0mm', left: '0mm' },
-    preferCSSPageSize: true
+    margin: { top: 0, right: 0, bottom: 0, left: 0 }
   });
-  console.log('Generated PDF at:', pdfOutPath);
+  console.log('Generated PDF at:', pdfPath);
 
-  // 2. Generate High-Res PNG
-  const pngOutPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.png');
+  // Export High-Res PNG
+  const pngPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.png');
   await page.screenshot({
-    path: pngOutPath,
-    fullPage: true,
-    type: 'png'
+    path: pngPath,
+    fullPage: true
   });
-  console.log('Generated PNG at:', pngOutPath);
+  console.log('Generated PNG at:', pngPath);
 
-  // Also copy to artifact directory
-  const artifactPngPath = 'C:/Users/LEDS GAMING/.gemini/antigravity/brain/4ed3a3ca-1935-4789-bcdd-f4b3ffd52478/runaki-account-process-flowchart.png';
-  try {
-    fs.copyFileSync(pngOutPath, artifactPngPath);
+  // Copy PNG to Artifact directory for instant visual preview
+  const artifactDir = path.resolve('C:/Users/LEDS GAMING/.gemini/antigravity/brain/4ed3a3ca-1935-4789-bcdd-f4b3ffd52478');
+  if (fs.existsSync(artifactDir)) {
+    fs.copyFileSync(pngPath, path.join(artifactDir, 'runaki-account-process-flowchart.png'));
     console.log('Copied PNG to artifact directory');
-  } catch(e) {}
+  }
 
   await browser.close();
   console.log('SUCCESS: All files generated flawlessly!');
 }
 
 run().catch(err => {
-  console.error('Generation failed:', err);
+  console.error('ERROR during generation:', err);
   process.exit(1);
 });
