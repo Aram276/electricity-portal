@@ -261,7 +261,7 @@ function buildLightPosterHTML() {
     .poster-container {
       width: 420mm;
       height: 297mm;
-      padding: 5.5mm 7.5mm 4.5mm 7.5mm;
+      padding: 6mm 8mm 5mm 8mm;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -301,18 +301,18 @@ function buildLightPosterHTML() {
     }
 
     /* ============================================================== */
-    /* 1. HEADER SECTION (LIGHT THEME)                                */
+    /* 1. HEADER SECTION (CLEAN & DIGNIFIED)                          */
     /* ============================================================== */
     .header-banner {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 2.8mm 5.5mm;
+      padding: 3mm 6mm;
       background: #ffffff;
       border: 1.5px solid #fbbf24;
       border-radius: 3.5mm;
       box-shadow: 0 4px 15px rgba(245, 158, 11, 0.12), 0 1px 3px rgba(0, 0, 0, 0.05);
-      margin-bottom: 2.5mm;
+      margin-bottom: 2.8mm;
     }
 
     .header-right {
@@ -321,7 +321,7 @@ function buildLightPosterHTML() {
       gap: 3.5mm;
     }
     .logo-img {
-      height: 17.5mm;
+      height: 18mm;
       width: auto;
       object-fit: contain;
       filter: drop-shadow(0 2px 8px rgba(245, 158, 11, 0.35));
@@ -330,10 +330,10 @@ function buildLightPosterHTML() {
     .header-titles {
       display: flex;
       flex-direction: column;
-      gap: 0.5mm;
+      gap: 0.6mm;
     }
     .header-titles h1 {
-      font-size: 7mm;
+      font-size: 7.2mm;
       font-weight: 900;
       line-height: 1.15;
       color: #0f172a;
@@ -342,7 +342,7 @@ function buildLightPosterHTML() {
       color: #d97706;
     }
     .header-titles .sub-title {
-      font-size: 3mm;
+      font-size: 3.1mm;
       font-weight: 600;
       color: #475569;
       display: flex;
@@ -353,7 +353,7 @@ function buildLightPosterHTML() {
       background: #fffbeb;
       color: #b45309;
       border: 1px solid #fde68a;
-      padding: 0.4mm 2.2mm;
+      padding: 0.5mm 2.2mm;
       border-radius: 1.8mm;
       font-size: 2.7mm;
       font-weight: 800;
@@ -363,30 +363,25 @@ function buildLightPosterHTML() {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 0.6mm;
+      gap: 1mm;
       text-align: center;
     }
     .gov-badge {
       display: inline-flex;
       align-items: center;
       gap: 1.8mm;
-      font-size: 2.7mm;
+      font-size: 2.9mm;
       font-weight: 700;
       color: #334155;
       background: #f1f5f9;
       border: 1px solid #e2e8f0;
-      padding: 0.6mm 3mm;
+      padding: 0.8mm 3.5mm;
       border-radius: 2.5mm;
     }
     .directorate-title {
-      font-size: 3.7mm;
+      font-size: 4mm;
       font-weight: 900;
       color: #b45309;
-    }
-    .division-tag {
-      font-size: 2.7mm;
-      font-weight: 700;
-      color: #0284c7;
     }
 
     .header-left {
@@ -399,17 +394,17 @@ function buildLightPosterHTML() {
       display: inline-flex;
       align-items: center;
       gap: 1.8mm;
-      padding: 0.9mm 3mm;
+      padding: 1mm 3.2mm;
       border-radius: 2.5mm;
       background: #ecfdf5;
       border: 1.2px solid #a7f3d0;
       color: #047857;
-      font-size: 2.8mm;
+      font-size: 3mm;
       font-weight: 800;
       box-shadow: 0 1px 4px rgba(16, 185, 129, 0.15);
     }
     .official-seal {
-      font-size: 2.5mm;
+      font-size: 2.6mm;
       color: #64748b;
       font-weight: 600;
       display: flex;
@@ -418,12 +413,12 @@ function buildLightPosterHTML() {
     }
 
     /* ============================================================== */
-    /* 2. NINE FLOW COLUMNS (CLEAN LIGHT DESIGN - NO ICONS)            */
+    /* 2. NINE FLOW COLUMNS (CLEAN, NO ICONS, NO 'قۆناغ' / 'مامەڵە')    */
     /* ============================================================== */
     .columns-grid {
       display: grid;
       grid-template-columns: repeat(9, 1fr);
-      gap: 2.4mm;
+      gap: 2.5mm;
       flex: 1;
       height: 240mm;
       max-height: 240mm;
@@ -435,7 +430,7 @@ function buildLightPosterHTML() {
       background: #ffffff;
       border-radius: 3mm;
       border: 1.4px solid #e2e8f0;
-      padding: 1.8mm 1.6mm;
+      padding: 2mm 1.6mm;
       box-shadow: 0 2px 7px rgba(0, 0, 0, 0.04);
       position: relative;
       overflow: hidden;
@@ -448,72 +443,45 @@ function buildLightPosterHTML() {
       top: 0;
       left: 0;
       right: 0;
-      height: 4px;
+      height: 4.5px;
       background: var(--col-color, #0284c7);
     }
 
-    /* Responsive, Clean Column Header (Stacked, No collisions, No icons) */
+    /* Ultra-Clean Column Header: Just Title & Category Tag */
     .col-header {
       text-align: center;
-      padding-top: 0.8mm;
-      padding-bottom: 1.6mm;
-      margin-bottom: 1.4mm;
+      padding-top: 1mm;
+      padding-bottom: 2mm;
+      margin-bottom: 1.6mm;
       border-bottom: 1.2px solid #f1f5f9;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 0.8mm;
+      gap: 1mm;
       shrink: 0;
       width: 100%;
     }
-    
-    .col-top-indicator {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 1.4mm;
-      width: 100%;
-    }
-    .col-id-badge {
-      font-size: 2.1mm;
-      font-weight: 800;
-      color: #64748b;
-      background: #f1f5f9;
-      border: 1px solid #e2e8f0;
-      padding: 0.3mm 1.6mm;
-      border-radius: 1.5mm;
-    }
-    .col-steps-pill {
-      font-size: 2.1mm;
-      font-weight: 800;
-      color: var(--col-color);
-      background: var(--col-light);
-      border: 1px solid var(--col-border);
-      padding: 0.3mm 2mm;
-      border-radius: 1.5mm;
-    }
 
     .col-title {
-      font-size: 3.5mm;
+      font-size: 3.8mm;
       font-weight: 900;
       color: #0f172a;
       line-height: 1.15;
-      margin-top: 0.4mm;
       width: 100%;
       text-align: center;
     }
 
     .col-category-tag {
-      font-size: 2mm;
+      font-size: 2.15mm;
       font-weight: 700;
-      color: #475569;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      padding: 0.4mm 1.5mm;
-      border-radius: 1.5mm;
+      color: var(--col-color);
+      background: var(--col-light);
+      border: 1px solid var(--col-border);
+      padding: 0.5mm 1.8mm;
+      border-radius: 1.6mm;
       width: 100%;
       text-align: center;
-      line-height: 1.2;
+      line-height: 1.25;
       white-space: normal;
       word-break: break-word;
     }
@@ -522,7 +490,7 @@ function buildLightPosterHTML() {
     .steps-list {
       display: flex;
       flex-direction: column;
-      gap: 0.7mm;
+      gap: 0.75mm;
       justify-content: flex-start;
       flex: 1;
     }
@@ -625,8 +593,8 @@ function buildLightPosterHTML() {
 
     /* Info Box for shorter columns to balance layout */
     .col-info-card {
-      margin-top: 1.2mm;
-      margin-bottom: 1.2mm;
+      margin-top: 1.4mm;
+      margin-bottom: 1.4mm;
       background: #f8fafc;
       border: 1px dashed var(--col-border);
       border-radius: 1.8mm;
@@ -689,7 +657,7 @@ function buildLightPosterHTML() {
     }
 
     /* ============================================================== */
-    /* 3. FOOTER SECTION (LIGHT THEME)                                */
+    /* 3. FOOTER SECTION                                              */
     /* ============================================================== */
     .footer-bar {
       margin-top: 2.5mm;
@@ -766,9 +734,6 @@ function buildLightPosterHTML() {
           <div class="directorate-title">
             بەڕێوەبەرایەتی دابەشکردنی کارەبای هەولێر / فرۆشیاری وزە ٢
           </div>
-          <div class="division-tag">
-            هۆبەی خزمەتگوزاری و بەڕێوەبردنی دۆسیەکانی هاوبەشان (ژووری ١٩)
-          </div>
         </div>
 
         <div class="header-left">
@@ -777,21 +742,17 @@ function buildLightPosterHTML() {
             کارەبای ٢٤ کاتژمێری
           </div>
           <div class="official-seal">
-            ڕێبەری فەرمی قۆناغەکان بۆ هاووڵاتیان و کارمەندان
+            ڕێبەری فەرمی ڕێڕەوی کارگێڕی بۆ هاووڵاتیان
           </div>
         </div>
       </header>
 
-      <!-- 2. NINE FLOW COLUMNS (LIGHT THEME, NO ICONS, FULLY RESPONSIVE) -->
+      <!-- 2. NINE FLOW COLUMNS (CLEAN: NO ICONS, NO 'مامەڵەی' / 'قۆناغ') -->
       <main class="columns-grid">
         ${WORKFLOWS.map((wf) => `
           <div class="flow-column" style="--col-color: ${wf.color}; --col-light: ${wf.lightBg}; --col-border: ${wf.borderColor};">
-            <!-- Clean Header without icons -->
+            <!-- Clean Header: Just Title & Category Badge -->
             <div class="col-header">
-              <div class="col-top-indicator">
-                <span class="col-id-badge">مامەڵەی ${toKurdishNum(wf.id)}</span>
-                <span class="col-steps-pill">${toKurdishNum(wf.steps.length)} قۆناغ</span>
-              </div>
               <div class="col-title">${wf.title}</div>
               <div class="col-category-tag">${wf.categoryBadge}</div>
             </div>
@@ -853,7 +814,7 @@ function buildLightPosterHTML() {
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
             هێڵی گەرم: ۱۹۹۲
           </div>
-          <span class="footer-text">بەڕێوەبەرایەتی دابەشکردنی کارەبای هەولێر - فرۆشیاری وزە ٢ (ژووری ١٩)</span>
+          <span class="footer-text">بەڕێوەبەرایەتی دابەشکردنی کارەبای هەولێر / فرۆشیاری وزە ٢</span>
         </div>
 
         <div class="footer-sub">
@@ -873,7 +834,7 @@ function buildLightPosterHTML() {
 
 // 2. Export HTML, PDF, and PNG
 async function run() {
-  console.log('Generating Flowchart Poster HTML (Light Mode)...');
+  console.log('Generating Flowchart Poster HTML (Clean Light Mode)...');
   const htmlContent = buildLightPosterHTML();
   const htmlOutPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.html');
   fs.writeFileSync(htmlOutPath, htmlContent, 'utf8');
