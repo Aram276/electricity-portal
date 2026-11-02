@@ -216,7 +216,7 @@ function buildLightPosterHTML() {
     .poster-container {
       width: 420mm;
       height: 297mm;
-      padding: 6mm 8mm 5mm 8mm;
+      padding: 6mm 8mm 7mm 8mm;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -368,15 +368,15 @@ function buildLightPosterHTML() {
     }
 
     /* ============================================================== */
-    /* 2. NINE FLOW COLUMNS (UNIFIED OFFICIAL GOVERNMENT BLUE COLOR)  */
+    /* 2. NINE FLOW COLUMNS (BALANCED HEIGHT & ELEGANT BOTTOM MARGIN)  */
     /* ============================================================== */
     .columns-grid {
       display: grid;
       grid-template-columns: repeat(9, 1fr);
       gap: 2.5mm;
-      flex: 1;
-      height: 240mm;
-      max-height: 240mm;
+      height: 216mm;
+      max-height: 216mm;
+      margin-bottom: 2mm;
     }
 
     .flow-column {
@@ -385,11 +385,12 @@ function buildLightPosterHTML() {
       background: #ffffff;
       border-radius: 3mm;
       border: 1.4px solid #cbd5e1;
-      padding: 2mm 1.6mm;
+      padding: 2mm 1.6mm 2.2mm 1.6mm;
       box-shadow: 0 2px 7px rgba(0, 0, 0, 0.04);
       position: relative;
       overflow: hidden;
       justify-content: space-between;
+      height: 100%;
     }
     
     /* Unified official deep blue top bar across all columns */
@@ -407,8 +408,8 @@ function buildLightPosterHTML() {
     .col-header {
       text-align: center;
       padding-top: 1mm;
-      padding-bottom: 2mm;
-      margin-bottom: 1.6mm;
+      padding-bottom: 1.8mm;
+      margin-bottom: 1.4mm;
       border-bottom: 1.2px solid #f1f5f9;
       display: flex;
       flex-direction: column;
@@ -449,6 +450,29 @@ function buildLightPosterHTML() {
       gap: 0.75mm;
       justify-content: flex-start;
       flex: 1;
+    }
+
+    /* Natural spacing adjustment for shorter workflows */
+    .flow-column[data-steps-count="3"] .steps-list {
+      gap: 3mm;
+    }
+    .flow-column[data-steps-count="3"] .step-card {
+      min-height: 15mm;
+      padding: 2mm 1.8mm;
+    }
+    .flow-column[data-steps-count="3"] .step-arrow {
+      height: 3.5mm;
+    }
+
+    .flow-column[data-steps-count="6"] .steps-list {
+      gap: 1.6mm;
+    }
+    .flow-column[data-steps-count="6"] .step-card {
+      min-height: 13mm;
+      padding: 1.4mm 1.6mm;
+    }
+    .flow-column[data-steps-count="6"] .step-arrow {
+      height: 2.2mm;
     }
 
     /* Step Item & Card */
@@ -548,7 +572,7 @@ function buildLightPosterHTML() {
     }
 
     /* ============================================================== */
-    /* 3. SIMPLE UNIFIED OUTCOME CARDS (NO RAINBOW, CLEAN & DIGNIFIED)*/
+    /* 3. SIMPLE UNIFIED OUTCOME CARDS (ELEVATED & CLEAN)             */
     /* ============================================================== */
     .col-outcome-card {
       margin-top: auto;
@@ -574,11 +598,11 @@ function buildLightPosterHTML() {
     }
 
     /* ============================================================== */
-    /* 4. FOOTER SECTION                                              */
+    /* 4. FOOTER SECTION (SPACIOUS & ELEGANT BOTTOM)                  */
     /* ============================================================== */
     .footer-bar {
-      margin-top: 2.5mm;
-      padding: 2.2mm 5.5mm;
+      margin-top: 4mm;
+      padding: 2.4mm 5.5mm;
       background: #ffffff;
       border: 1.2px solid #e2e8f0;
       border-radius: 2.8mm;
@@ -669,10 +693,10 @@ function buildLightPosterHTML() {
         </div>
       </header>
 
-      <!-- 2. NINE FLOW COLUMNS (UNIFIED GOVERNMENT THEME - NO RAINBOW) -->
+      <!-- 2. NINE FLOW COLUMNS (RAISED BOTTOM & BALANCED MIDDLE SPACING) -->
       <main class="columns-grid">
         ${WORKFLOWS.map((wf) => `
-          <div class="flow-column">
+          <div class="flow-column" data-steps-count="${wf.steps.length}">
             <!-- Clean Header: Just Title & Unified Category Badge -->
             <div class="col-header">
               <div class="col-title">${wf.title}</div>
@@ -705,7 +729,7 @@ function buildLightPosterHTML() {
               }).join('')}
             </div>
 
-            <!-- Simple & Clean Outcome Card at bottom (Same dignified government color) -->
+            <!-- Simple & Clean Outcome Card at bottom -->
             <div class="col-outcome-card">
               <div class="outcome-title">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
@@ -744,7 +768,7 @@ function buildLightPosterHTML() {
 
 // 2. Export HTML, PDF, and PNG
 async function run() {
-  console.log('Generating Flowchart Poster HTML (Unified Government Blue Theme)...');
+  console.log('Generating Flowchart Poster HTML (Balanced Height & Bottom Spacing)...');
   const htmlContent = buildLightPosterHTML();
   const htmlOutPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.html');
   fs.writeFileSync(htmlOutPath, htmlContent, 'utf8');
