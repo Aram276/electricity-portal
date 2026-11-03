@@ -41,7 +41,7 @@ const WORKFLOWS = [
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' },
       { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٦', name: 'گرێبەست' },
-      { room: 'ژووری ٢', name: 'خەزنە' },
+      { room: 'ژووری ١٢', name: 'خەزنەی ڕسوومات' },
       { room: 'ژووری ١٦', name: 'پەسەندکردنی گرێبەست' },
       { room: 'ژووری ١٨', name: 'تەکنیک' }
     ],
@@ -56,7 +56,7 @@ const WORKFLOWS = [
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ١٧', name: 'پاکانە' },
-      { room: 'ژووری ٤', name: 'مامەڵات' },
+      { room: 'ژووری ٤', name: 'خەزنەی مامەڵات' },
       { room: 'ژووری ١٢', name: 'ڕسوومات' },
       { room: 'ژووری ٣', name: 'وردبینی' },
       { room: 'ژووری ٨', name: 'سکان' },
@@ -69,6 +69,7 @@ const WORKFLOWS = [
     title: 'پێوەر گۆڕین',
     categoryBadge: 'چاکسازی و گۆڕینی پێوەر',
     steps: [
+      { room: 'دەستپێک', name: 'نووسینی عەریزە' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١٨', name: 'تەکنیک' }
@@ -84,7 +85,7 @@ const WORKFLOWS = [
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ١٧', name: 'پاکانە' },
-      { room: 'ژووری ٤', name: 'مامەڵات' },
+      { room: 'ژووری ٤', name: 'خەزنەی مامەڵات' },
       { room: 'ژووری ١٢', name: 'ڕسوومات' },
       { room: 'ژووری ٢٨', name: 'هاوبەشی ماڵان' },
       { room: 'ژووری ٣', name: 'وردبینی' },
@@ -102,7 +103,7 @@ const WORKFLOWS = [
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ١٧', name: 'پاکانە' },
-      { room: 'ژووری ٤', name: 'مامەڵات' },
+      { room: 'ژووری ٤', name: 'خەزنەی مامەڵات' },
       { room: 'ژووری ٣', name: 'وردبینی' },
       { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
@@ -114,6 +115,7 @@ const WORKFLOWS = [
     title: 'ڕێکخستنەوەی پارە',
     categoryBadge: 'Rebilling - إلغاء مبلغ',
     steps: [
+      { room: 'دەستپێک', name: 'نووسینی عەریزە' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١٨', name: 'تەکنیک' }
@@ -129,7 +131,10 @@ const WORKFLOWS = [
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ١٧', name: 'پاکانە' },
-      { room: 'ژووری ٤', name: 'مامەڵات' },
+      { room: 'ژووری ٤', name: 'خەزنەی مامەڵات' },
+      { room: 'ژووری ١٢', name: 'ڕسوومات' },
+      { room: 'ژووری ٣', name: 'وردبینی' },
+      { room: 'ژووری ٨', name: 'سکان' },
       { room: 'ژووری ١٥', name: 'بەڕێوەبردنی ئەژمار' }
     ],
     resultNote: 'کردنەوەی کارەبا لە سیستەمی مەرکەزی و گەڕانەوەی ٢٤ کاتژمێری'
@@ -162,7 +167,7 @@ const WORKFLOWS = [
       { room: 'ژووری ٢٣', name: 'بەڕێوەبەر' },
       { room: 'ژووری ١١', name: 'هۆبەی خزمەتگوزاری' },
       { room: 'ژووری ١٧', name: 'پاکانە' },
-      { room: 'ژووری ٤', name: 'مامەڵات' },
+      { room: 'ژووری ٤', name: 'خەزنەی مامەڵات' },
       { room: 'ژووری ١٢', name: 'ڕسوومات' },
       { room: 'ژووری ٢٨', name: 'هاوبەشی ماڵان' },
       { room: 'ژووری ٣', name: 'وردبینی' },
@@ -453,15 +458,18 @@ function buildLightPosterHTML() {
     }
 
     /* Natural spacing adjustment for shorter workflows */
+    .flow-column[data-steps-count="4"] .steps-list,
     .flow-column[data-steps-count="3"] .steps-list {
-      gap: 3mm;
+      gap: 2.5mm;
     }
+    .flow-column[data-steps-count="4"] .step-card,
     .flow-column[data-steps-count="3"] .step-card {
-      min-height: 15mm;
-      padding: 2mm 1.8mm;
+      min-height: 14.5mm;
+      padding: 1.8mm 1.8mm;
     }
+    .flow-column[data-steps-count="4"] .step-arrow,
     .flow-column[data-steps-count="3"] .step-arrow {
-      height: 3.5mm;
+      height: 3mm;
     }
 
     .flow-column[data-steps-count="6"] .steps-list {
@@ -777,7 +785,7 @@ async function run() {
   console.log('Launching Puppeteer for PDF & PNG rendering...');
   const browser = await puppeteer.launch({
     headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu']
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
   });
 
   const page = await browser.newPage();
@@ -786,7 +794,7 @@ async function run() {
   await page.setViewport({
     width: 2480,
     height: 1754,
-    deviceScaleFactor: 2
+    deviceScaleFactor: 1.5
   });
 
   await page.setContent(htmlContent, {
@@ -808,7 +816,7 @@ async function run() {
   const pngPath = path.resolve('C:/Prject/ubereats-clone-main/runaki-account-process-flowchart.png');
   await page.screenshot({
     path: pngPath,
-    fullPage: true
+    fullPage: false
   });
   console.log('Generated PNG at:', pngPath);
 
