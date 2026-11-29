@@ -55,6 +55,20 @@ export const STATUS_CONFIG = {
     citizenAction: 'مامەڵەکە کۆتایی هاتووە و ئەرشیف کراوە.',
     stepIndex: 4,
   },
+  RETURNED: {
+    id: 'RETURNED',
+    label: 'گەڕاوەتەوە - هاتۆتەوە لای ئێمە (Returned)',
+    shortLabel: 'گەڕاوەتەوە (لای ئێمەیە)',
+    color: 'purple',
+    badgeClass: 'bg-purple-100 dark:bg-purple-500/20 text-purple-900 dark:text-purple-300 border-purple-400 dark:border-purple-500/50',
+    bgLight: 'bg-purple-50/80 dark:bg-purple-950/40',
+    borderClass: 'border-purple-300 dark:border-purple-500/40',
+    textClass: 'text-purple-700 dark:text-purple-400',
+    iconName: 'RotateCcw',
+    citizenMessage: 'ئەم فایلە پێشتر تەسلیم کرابوو، بەڵام دووبارە گەڕاوەتەوە بۆ ژووری ١٩ و لە ئێستادا لەلای ئێمە پارێزراوە.',
+    citizenAction: 'فایلەکەت گەڕاوەتەوە و لەلای ئێمە لە ژووری ١٩ پارێزراوە.',
+    stepIndex: 2,
+  },
   NEEDS_DOCS: {
     id: 'NEEDS_DOCS',
     label: 'پێویستی بە بەڵگەنامەی تەواوکارییە',
@@ -147,13 +161,17 @@ export const KYC_CONFIG = {
 
 export function getRecordKYC(record) {
   if (!record) return 'PENDING';
+  // Respect an explicit user choice of PENDING (even if the file was previously delivered/completed)
+  if ((record.kycStatus === 'PENDING' || record.kycType === 'PENDING') && record.isKycDone === false) {
+    return 'PENDING';
+  }
   if (record.kycStatus === 'DONE_BY_US' || record.kycType === 'DONE_BY_US') {
     return 'DONE_BY_US';
   }
   if (
-    record.kycStatus === 'PRE_VERIFIED' || 
-    record.kycType === 'PRE_VERIFIED' || 
-    record.kycStatus === 'DONE' || 
+    record.kycStatus === 'PRE_VERIFIED' ||
+    record.kycType === 'PRE_VERIFIED' ||
+    record.kycStatus === 'DONE' ||
     record.isKycDone === true ||
     record.status === 'COMPLETED' ||
     record.status === 'DELIVERED'

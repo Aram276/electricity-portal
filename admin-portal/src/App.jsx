@@ -406,6 +406,13 @@ export default function App() {
         deliveredBy: '',
         completionDate: formData.completionDate || getKurdistanDate()
       } : {}),
+      ...(formData.status === 'RETURNED' ? {
+        deliveredDate: null,
+        receiverName: '',
+        deliveredBy: '',
+        returnDate: formData.returnDate || getKurdistanDateTime(false),
+        returnStaff: formData.returnStaff || staffName
+      } : {}),
       ...(isDelivered ? {
         deliveredBy: formData.deliveredBy || formData.handledBy || staffName,
         deliveredDate: formData.deliveredDate || getKurdistanDateTime(false)
@@ -447,6 +454,14 @@ export default function App() {
             merged.deliveredDate = null;
             merged.receiverName = '';
             merged.deliveredBy = '';
+          } else if (processedData.status === 'RETURNED') {
+            merged.previousDeliveredDate = r.deliveredDate || r.previousDeliveredDate || null;
+            merged.previousReceiverName = r.receiverName || r.previousReceiverName || '';
+            merged.deliveredDate = null;
+            merged.receiverName = '';
+            merged.deliveredBy = '';
+            merged.returnDate = processedData.returnDate || getKurdistanDateTime(false);
+            merged.returnStaff = staffName;
           }
           const newKey = getCanonicalRecordKey(merged);
           if (oldKey && newKey && oldKey !== newKey) {
@@ -856,6 +871,31 @@ export default function App() {
           changes.isKycDone = true;
           changes.kycStatus = resolvedKyc;
           changes.kycType = resolvedKyc;
+        } else if (newStatus === 'RETURNED') {
+          changes.previousDeliveredDate = r.deliveredDate || r.previousDeliveredDate || null;
+          changes.previousReceiverName = r.receiverName || r.previousReceiverName || '';
+          changes.deliveredDate = null;
+          changes.deliveredBy = '';
+          changes.receiverName = '';
+          changes.returnDate = nowTime;
+          changes.returnStaff = staffName;
+          const prevTimeline = Array.isArray(r.timeline) ? r.timeline : [];
+          changes.timeline = [
+            ...prevTimeline,
+            {
+              id: 'ret-' + nowTs,
+              timestamp: nowTs,
+              type: 'RETURN',
+              title: 'گەڕانەوەی فایل بۆ ژووری ١٩ (دوای تەسلیمکردن)',
+              date: today,
+              time: nowTime.slice(11, 16),
+              staff: staffName,
+              badge: 'گەڕاوەتەوە 🟣',
+              description: r.deliveredDate
+                ? `فایلەکە پێشتر لە (${r.deliveredDate}) تەسلیمی (${r.receiverName || 'هاووڵاتی'}) کرابوو، و دووبارە هاتەوە لای ${staffName}.`
+                : `فایلەکە دووبارە گەڕاوەتەوە بۆ ژووری ١٩ و لەلای (${staffName}) تۆمار کرا.`
+            }
+          ];
         } else if (newStatus === 'IN_PROGRESS') {
           changes.deliveredDate = null;
           changes.deliveredBy = '';
@@ -872,7 +912,12 @@ export default function App() {
     const touchedKeys = collectKeysForRecords(touched);
     setRecords(updated);
     saveRecordsToCloud(updated, { touchedKeys });
-    showToast(`دۆخی ${ids.length} فایل بە سەرکەوتوویی لە کڵاود گۆڕدرا`, 'success');
+    showToast(
+      newStatus === 'RETURNED'
+        ? `${ids.length} فایل وەک «🟣 گەڕاوەتەوە لای ئێمە» تۆمار کران — لە کارتی «گەڕاوەتەوە» هەموو کات دەیدۆزیتەوە`
+        : `دۆخی ${ids.length} فایل بە سەرکەوتوویی لە کڵاود گۆڕدرا`,
+      'success'
+    );
     logActivity('STATUS_CHANGE', `گۆڕینی بەکۆمەڵی دۆخی (${ids.length}) فایل بۆ (${newStatus}) (لەلایەن: ${staffName})`, { count: ids.length, status: newStatus });
   };
 
@@ -910,6 +955,31 @@ export default function App() {
           changes.isKycDone = true;
           changes.kycStatus = resolvedKyc;
           changes.kycType = resolvedKyc;
+        } else if (newStatus === 'RETURNED') {
+          changes.previousDeliveredDate = r.deliveredDate || r.previousDeliveredDate || null;
+          changes.previousReceiverName = r.receiverName || r.previousReceiverName || '';
+          changes.deliveredDate = null;
+          changes.deliveredBy = '';
+          changes.receiverName = '';
+          changes.returnDate = nowTime;
+          changes.returnStaff = staffName;
+          const prevTimeline = Array.isArray(r.timeline) ? r.timeline : [];
+          changes.timeline = [
+            ...prevTimeline,
+            {
+              id: 'ret-' + nowTs,
+              timestamp: nowTs,
+              type: 'RETURN',
+              title: 'گەڕانەوەی فایل بۆ ژووری ١٩ (دوای تەسلیمکردن)',
+              date: today,
+              time: nowTime.slice(11, 16),
+              staff: staffName,
+              badge: 'گەڕاوەتەوە 🟣',
+              description: r.deliveredDate
+                ? `فایلەکە پێشتر لە (${r.deliveredDate}) تەسلیمی (${r.receiverName || 'هاووڵاتی'}) کرابوو، و دووبارە هاتەوە لای ${staffName}.`
+                : `فایلەکە دووبارە گەڕاوەتەوە بۆ ژووری ١٩ و لەلای (${staffName}) تۆمار کرا.`
+            }
+          ];
         } else if (newStatus === 'IN_PROGRESS') {
           changes.deliveredDate = null;
           changes.deliveredBy = '';
@@ -925,7 +995,12 @@ export default function App() {
     const touchedKeys = buildRecordKeys(updatedRec);
     setRecords(updated);
     saveRecordsToCloud(updated, { touchedKeys });
-    showToast('دۆخی مامەڵە لە سێرڤەر بە سەرکەوتوویی نوێکرایەوە', 'success');
+    showToast(
+      newStatus === 'RETURNED'
+        ? `فایلی (#${target?.fileNumber || id}) وەک «🟣 گەڕاوەتەوە لای ئێمە» تۆمار کرا — لە کارتی «گەڕاوەتەوە» دەتوانیت خێرا بیدۆزیتەوە`
+        : 'دۆخی مامەڵە لە سێرڤەر بە سەرکەوتوویی نوێکرایەوە',
+      'success'
+    );
     logActivity('STATUS_CHANGE', `گۆڕینی دۆخی فایلی (${target?.fileNumber || id}) بۆ (${newStatus}) (لەلایەن: ${staffName})`, {
       fileNumber: target?.fileNumber,
       citizenName: target?.citizenName,

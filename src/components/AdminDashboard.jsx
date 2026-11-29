@@ -37,7 +37,8 @@ import {
   ChevronsRight,
   Menu,
   MoreVertical,
-  Star
+  Star,
+  RotateCcw
 } from 'lucide-react';
 import { STATUS_CONFIG, FILE_TYPES, KYC_CONFIG, getRecordKYC } from '../constants/status';
 import { exportToExcel } from '../utils/excelHelper';
@@ -172,7 +173,8 @@ function RowActionsDropdown({
   onOpenPrintModal,
   onSetTimelineRecord,
   onSetDeleteTarget,
-  onToggleSpecial
+  onToggleSpecial,
+  onMarkReturned
 }) {
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
@@ -291,6 +293,22 @@ function RowActionsDropdown({
               >
                 <PackageCheck className="w-4 h-4 shrink-0 text-blue-500 pointer-events-none" />
                 <span>تەسلیمکردنەوە (وەرگیراوەتەوە) ⚡</span>
+              </button>
+            )}
+
+            {allowEdit && record.status !== 'RETURNED' && onMarkReturned && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onToggle(null);
+                  onMarkReturned(record.id);
+                }}
+                className="w-full px-3 py-2 text-right text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40 flex items-center gap-2.5 transition-colors cursor-pointer font-bold"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0 text-purple-500 pointer-events-none" />
+                <span>گەڕاوەتەوە لای ئێمە (هاتۆتەوە) 🟣</span>
               </button>
             )}
 
@@ -469,6 +487,14 @@ export default function AdminDashboard({
       updates.isKycDone = true;
       updates.kycStatus = resolvedKyc;
       updates.kycType = resolvedKyc;
+    } else if (newStatus === 'RETURNED') {
+      updates.previousDeliveredDate = target.deliveredDate || target.previousDeliveredDate || null;
+      updates.previousReceiverName = target.receiverName || target.previousReceiverName || '';
+      updates.deliveredDate = null;
+      updates.deliveredBy = '';
+      updates.receiverName = '';
+      updates.returnDate = nowTime;
+      updates.returnStaff = staffName;
     } else if (newStatus === 'IN_PROGRESS') {
       updates.deliveredDate = null;
       updates.deliveredBy = '';
@@ -555,6 +581,7 @@ export default function AdminDashboard({
     let completed = 0;
     let inProgress = 0;
     let delivered = 0;
+    let returned = 0;
     let withNames = 0;
     let noPhone = 0;
     let noId = 0;
@@ -573,6 +600,7 @@ export default function AdminDashboard({
       if (r.status === 'COMPLETED') completed++;
       else if (r.status === 'IN_PROGRESS') inProgress++;
       else if (r.status === 'DELIVERED') delivered++;
+      else if (r.status === 'RETURNED') returned++;
 
       const hasReal = Boolean(
         r.hasRealName === true ||
@@ -610,6 +638,7 @@ export default function AdminDashboard({
       completed,
       inProgress,
       delivered,
+      returned,
       withNames,
       withoutNames: Math.max(0, regularTotal - withNames),
       noPhone,
@@ -775,6 +804,14 @@ export default function AdminDashboard({
     if (rawSearch) {
       matches.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
+        return compareByField(a.record, b.record);
+      });
+    } else if (statusFilter === 'RETURNED') {
+      // Show most recently returned files at the very top so staff finds them immediately
+      matches.sort((a, b) => {
+        const tA = Number(a.record.updatedAt) || Date.parse(a.record.returnDate || '') || 0;
+        const tB = Number(b.record.updatedAt) || Date.parse(b.record.returnDate || '') || 0;
+        if (tB !== tA) return tB - tA;
         return compareByField(a.record, b.record);
       });
     } else {
@@ -1389,7 +1426,7 @@ export default function AdminDashboard({
           </div>
 
           {/* KPI Stats Cards (iOS Glass Tiles with Electric Glow & Animated Count-up) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 sm:gap-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 sm:gap-3">
             <div
               onClick={() => { setStatusFilter('ALL'); setDataFilter('ALL'); }}
               className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${statusFilter === 'ALL' && dataFilter === 'ALL' 
@@ -1501,6 +1538,26 @@ export default function AdminDashboard({
                 <AnimatedCounter value={stats.delivered} />
               </div>
             </div>
+
+            <div
+              onClick={() => {
+                setDataFilter('ALL');
+                setStatusFilter(prev => prev === 'RETURNED' ? 'ALL' : 'RETURNED');
+              }}
+              title="فایلە تەسلیمکراوەکان کە دووبارە هاتوونەتەوە لای ئێمە (١ کلیک بۆ دۆزینەوە)"
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${statusFilter === 'RETURNED' 
+                ? 'bg-purple-500/20 border-purple-500 shadow-lg shadow-purple-500/25 ring-2 ring-purple-500/30 scale-[1.02]' 
+                : 'ios-glass border-purple-300/60 dark:border-purple-500/30 hover:border-purple-500 shadow-sm'
+                }`}
+            >
+              <div className="flex items-center justify-between text-purple-700 dark:text-purple-300 mb-1.5">
+                <span className="text-[11px] sm:text-xs font-bold">گەڕاوەتەوە 🟣</span>
+                <span className="p-1 rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400"><RotateCcw className="w-3.5 h-3.5" /></span>
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-purple-800 dark:text-purple-300 font-mono tracking-tight">
+                <AnimatedCounter value={stats.returned} />
+              </div>
+            </div>
           </div>
 
           {/* ── ADVANCED FILTER AND SEARCH BAR (iOS Glass Sheet with Cyber Glow) ── */}
@@ -1557,6 +1614,7 @@ export default function AdminDashboard({
                   <option value="COMPLETED">🟢 وەرگیراوەتەوە - Done ({stats.completed})</option>
                   <option value="IN_PROGRESS">🟡 پێنەدراوەتەوە - Not Done ({stats.inProgress})</option>
                   <option value="DELIVERED">🔵 تەسلیم کراوە ({stats.delivered})</option>
+                  <option value="RETURNED">🟣 گەڕاوەتەوە - لای ئێمەیە ({stats.returned})</option>
                 </select>
               </div>
 
@@ -1600,7 +1658,7 @@ export default function AdminDashboard({
 
                 {statusFilter !== 'ALL' && (
                   <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/30 font-bold flex items-center gap-1">
-                    <span>دۆخ: {statusFilter === 'COMPLETED' ? 'وەرگیراوەتەوە' : (statusFilter === 'IN_PROGRESS' ? 'پێنەدراوەتەوە' : 'تەسلیم کراوە')}</span>
+                    <span>دۆخ: {statusFilter === 'COMPLETED' ? 'وەرگیراوەتەوە' : (statusFilter === 'IN_PROGRESS' ? 'پێنەدراوەتەوە' : (statusFilter === 'RETURNED' ? '🟣 گەڕاوەتەوە (لای ئێمەیە)' : 'تەسلیم کراوە'))}</span>
                     <button onClick={() => setStatusFilter('ALL')} className="hover:text-rose-500"><X className="w-3 h-3" /></button>
                   </span>
                 )}
@@ -1774,6 +1832,14 @@ export default function AdminDashboard({
                       <span>تەسلیم کرا (Delivered) 🔵</span>
                     </button>
 
+                    <button
+                      onClick={() => handleBulkStatusChange('RETURNED')}
+                      className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>گەڕاوەتەوە (لای ئێمەیە) 🟣</span>
+                    </button>
+
                     {/* Bulk Custom Edit Button */}
                     <button
                       onClick={() => {
@@ -1894,19 +1960,19 @@ export default function AdminDashboard({
                       const isPhoneMissing = !record.phoneNumber || record.phoneNumber === 'نیە' || record.phoneNumber.trim() === '';
                       const isIdMissing = !record.accountNumber || record.accountNumber === 'نیە' || record.accountNumber.trim() === '' || record.accountNumber === '-';
                       const isYellowFolder = record.fileType === 'YELLOW_FOLDER';
-                      const allowDeliver = true;
-                      const allowEdit = activeStaff?.permissions?.canEdit !== false;
-                      const allowDelete = activeStaff?.permissions?.canDelete !== false;
+                      const isReturned = record.status === 'RETURNED';
 
                       return (
                         <tr
                           key={record.id}
                           className={`group transition-all duration-200 ${openRowMenuId === record.id ? 'relative z-30' : ''} ${isSelected
                             ? 'bg-amber-100/70 dark:bg-amber-500/20 shadow-xs'
-                            : (index % 2 === 0
-                              ? (isYellowFolder ? 'bg-amber-50/25 dark:bg-amber-950/10 hover:bg-amber-100/50 dark:hover:bg-amber-500/15' : 'bg-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/50')
-                              : (isYellowFolder ? 'bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-100/60 dark:hover:bg-amber-500/15' : 'bg-slate-50/40 dark:bg-slate-900/30 hover:bg-slate-100/80 dark:hover:bg-slate-800/50')
-                            )}`}
+                            : isReturned
+                              ? 'bg-purple-50/75 dark:bg-purple-950/25 hover:bg-purple-100/70 dark:hover:bg-purple-900/30 border-r-4 border-r-purple-500'
+                              : (index % 2 === 0
+                                ? (isYellowFolder ? 'bg-amber-50/25 dark:bg-amber-950/10 hover:bg-amber-100/50 dark:hover:bg-amber-500/15' : 'bg-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/50')
+                                : (isYellowFolder ? 'bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-100/60 dark:hover:bg-amber-500/15' : 'bg-slate-50/40 dark:bg-slate-900/30 hover:bg-slate-100/80 dark:hover:bg-slate-800/50')
+                              )}`}
                         >
                           {/* Row Checkbox */}
                           <td className="p-2.5 text-center">
@@ -2056,12 +2122,23 @@ export default function AdminDashboard({
                               <option value="DELIVERED" className="bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 font-bold">
                                 🔵 تەسلیم کرا
                               </option>
+                              <option value="RETURNED" className="bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 font-bold">
+                                🟣 گەڕاوەتەوە (لای ئێمەیە)
+                              </option>
                             </select>
                           </td>
 
                           {/* date */}
                           <td className="p-2.5 text-center text-xs">
-                            {record.deliveredDate ? (
+                            {record.status === 'RETURNED' && record.returnDate ? (
+                              <span
+                                title={record.previousDeliveredDate ? `پێشتر تەسلیم کراوە لە: ${record.previousDeliveredDate}${record.previousReceiverName ? ` (${record.previousReceiverName})` : ''}` : 'هاتۆتەوە بۆ ژووری ١٩'}
+                                className="inline-flex items-center gap-1 text-purple-800 dark:text-purple-300 font-bold font-mono text-[11px] px-2 py-0.5 bg-purple-100 dark:bg-purple-950/60 rounded-lg border border-purple-300 dark:border-purple-500/40"
+                              >
+                                <span>↩️</span>
+                                <span>{record.returnDate}</span>
+                              </span>
+                            ) : record.deliveredDate ? (
                               <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-300 font-bold font-mono text-[11px] px-2 py-0.5 bg-blue-50 dark:bg-blue-950/50 rounded-lg border border-blue-200 dark:border-blue-500/30">
                                 <span>🗓️</span>
                                 <span>{record.deliveredDate}</span>
@@ -2076,6 +2153,10 @@ export default function AdminDashboard({
                             {record.receiverName ? (
                               <span className="font-black text-slate-900 dark:text-white text-xs truncate block max-w-[105px] mx-auto px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800" title={record.receiverName}>
                                 {record.receiverName}
+                              </span>
+                            ) : record.status === 'RETURNED' && (record.returnStaff || record.handledBy) ? (
+                              <span className="text-purple-900 dark:text-purple-200 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-purple-100 dark:bg-purple-500/20 border border-purple-300 dark:border-purple-500/40 truncate block max-w-[105px] mx-auto" title={`گەڕێندراوەتەوە لای: ${record.returnStaff || record.handledBy}`}>
+                                ↩️ {record.returnStaff || record.handledBy}
                               </span>
                             ) : (record.deliveredBy || record.handledBy) ? (
                               <span className="text-amber-900 dark:text-amber-300 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-amber-100/80 dark:bg-amber-500/20 border border-amber-300/60 dark:border-amber-500/30 truncate block max-w-[105px] mx-auto" title={record.deliveredBy || record.handledBy}>
@@ -2101,6 +2182,7 @@ export default function AdminDashboard({
                               onSetTimelineRecord={(rec) => setTimelineRecord(rec)}
                               onSetDeleteTarget={(target) => setDeleteTarget(target)}
                               onToggleSpecial={handleToggleSpecial}
+                              onMarkReturned={(id) => onUpdateStatus && onUpdateStatus(id, 'RETURNED')}
                             />
                           </td>
                         </tr>
@@ -2125,22 +2207,16 @@ export default function AdminDashboard({
                   const isPhoneMissing = !record.phoneNumber || record.phoneNumber === 'نیە' || record.phoneNumber.trim() === '';
                   const isIdMissing = !record.accountNumber || record.accountNumber === 'نیە' || record.accountNumber.trim() === '' || record.accountNumber === '-';
                   const isYellowFolder = record.fileType === 'YELLOW_FOLDER';
-                  const allowDeliver = true;
-                  const allowEdit = activeStaff?.permissions?.canEdit !== false;
-                  const allowDelete = activeStaff?.permissions?.canDelete !== false;
-                  const isKyc = Boolean(
-                    record.isKycDone ||
-                    record.kycStatus === 'DONE' ||
-                    record.status === 'COMPLETED' ||
-                    record.status === 'DELIVERED'
-                  );
+                  const isReturned = record.status === 'RETURNED';
 
                   return (
                     <div
                       key={record.id}
                       className={`p-3.5 sm:p-4 space-y-3 transition-colors ${openRowMenuId === record.id ? 'relative z-30' : ''} ${isSelected
                         ? 'bg-amber-50/90 dark:bg-amber-500/15'
-                        : (isYellowFolder ? 'bg-amber-50/30 dark:bg-amber-500/5' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40')
+                        : isReturned
+                          ? 'bg-purple-50/70 dark:bg-purple-950/25 border-r-4 border-r-purple-500'
+                          : (isYellowFolder ? 'bg-amber-50/30 dark:bg-amber-500/5' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40')
                         }`}
                     >
                       {/* Mobile Top Row: Star + Checkbox + File # + File Type Toggle + KYC Toggle + Status Dropdown */}
@@ -2254,6 +2330,9 @@ export default function AdminDashboard({
                           <option value="DELIVERED" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-normal">
                             تەسلیم کرا (Delivered)
                           </option>
+                          <option value="RETURNED" className="bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 font-bold">
+                            🟣 گەڕاوەتەوە (لای ئێمەیە)
+                          </option>
                         </select>
                       </div>
 
@@ -2298,18 +2377,20 @@ export default function AdminDashboard({
                           </span>
                         </div>
 
-                        {/* Delivered Info / Staff if available */}
-                        {(record.deliveredDate || record.receiverName || record.deliveredBy || record.handledBy) && (
+                        {/* Delivered / Returned Info / Staff if available */}
+                        {(record.returnDate || record.deliveredDate || record.receiverName || record.deliveredBy || record.handledBy) && (
                           <div className="col-span-2 flex items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-800/60 text-[11px] flex-wrap gap-1">
-                            {record.deliveredDate && (
+                            {record.status === 'RETURNED' && record.returnDate ? (
+                              <span className="text-purple-700 dark:text-purple-300 font-mono font-bold">↩️ گەڕایەوە: {record.returnDate}</span>
+                            ) : record.deliveredDate ? (
                               <span className="text-blue-700 dark:text-blue-400 font-mono">بەروار: {record.deliveredDate}</span>
-                            )}
+                            ) : null}
                             {record.receiverName && (
                               <span className="font-bold text-slate-800 dark:text-slate-200">وەرگرەوە: {record.receiverName}</span>
                             )}
-                            {(record.deliveredBy || record.handledBy) && (
+                            {(record.returnStaff || record.deliveredBy || record.handledBy) && (
                               <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-bold border border-amber-500/30">
-                                👤 {record.deliveredBy || record.handledBy}
+                                👤 {record.returnStaff || record.deliveredBy || record.handledBy}
                               </span>
                             )}
                           </div>
@@ -2332,6 +2413,7 @@ export default function AdminDashboard({
                           onSetTimelineRecord={(rec) => setTimelineRecord(rec)}
                           onSetDeleteTarget={(target) => setDeleteTarget(target)}
                           onToggleSpecial={handleToggleSpecial}
+                          onMarkReturned={(id) => onUpdateStatus && onUpdateStatus(id, 'RETURNED')}
                         />
                       </div>
                     </div>
@@ -2588,6 +2670,7 @@ export default function AdminDashboard({
                   <option value="COMPLETED">🟢 وەرگیراوەتەوە (Done)</option>
                   <option value="IN_PROGRESS">🟡 پێنەدراوەتەوە (In Progress)</option>
                   <option value="DELIVERED">🔵 تەسلیم کراوە (Delivered)</option>
+                  <option value="RETURNED">🟣 گەڕاوەتەوە - لای ئێمەیە (Returned)</option>
                 </select>
               </div>
 
@@ -2683,6 +2766,12 @@ export default function AdminDashboard({
                     }
                     if (bulkEditForm.status === 'DELIVERED') {
                       updates.deliveredDate = getKurdistanDateTime(false);
+                    }
+                    if (bulkEditForm.status === 'RETURNED') {
+                      updates.returnDate = getKurdistanDateTime(false);
+                      updates.deliveredDate = null;
+                      updates.receiverName = '';
+                      updates.deliveredBy = '';
                     }
                   }
                   if (bulkEditForm.fileType) updates.fileType = bulkEditForm.fileType;

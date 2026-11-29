@@ -27,6 +27,7 @@ import {
   PhoneOff,
   LogIn,
   LogOut,
+  RotateCcw,
   X
 } from 'lucide-react';
 import { formatKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
@@ -171,7 +172,7 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
   // Overall system counts for live animated counters
   const totalRecordsAll = (records || []).length;
   const totalCompletedAll = useMemo(() => (records || []).filter(r => r.status === 'COMPLETED' || r.status === 'DELIVERED').length, [records]);
-  const totalInProgressAll = useMemo(() => (records || []).filter(r => r.status === 'IN_PROGRESS' || r.status === 'NOT_CONTACTED').length, [records]);
+  const totalInProgressAll = useMemo(() => (records || []).filter(r => r.status === 'IN_PROGRESS' || r.status === 'RETURNED' || r.status === 'NOT_CONTACTED').length, [records]);
 
   // Pre-index records for blazing fast 60FPS search without repeated regex calculations
   const indexedRecords = useMemo(() => {
@@ -438,6 +439,18 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
           borderClass: 'border-blue-200 dark:border-blue-800'
         };
       }
+      if (statusKey === 'RETURNED') {
+        return {
+          label: 'معادة للدائرة (محفوظة لدينا)',
+          shortLabel: 'معادة للدائرة',
+          citizenStatusTitle: 'تمت إعادة إضبارتك إلى الغرفة ١٩ وهي محفوظة لدينا',
+          citizenStatusDesc: 'تم تسليم الإضبارة سابقاً وأُعيدت مجدداً إلى الغرفة ١٩ للمتابعة والتدقيق',
+          citizenAction: 'إضبارتك محفوظة لدينا في الغرفة ١٩ حالياً',
+          badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-300 border-purple-300 dark:border-purple-500/40',
+          bgLight: 'bg-purple-50/50 dark:bg-purple-950/20',
+          borderClass: 'border-purple-200 dark:border-purple-800'
+        };
+      }
       return {
         label: 'قيد الإنجاز والمتابعة الفنية',
         shortLabel: 'قيد الإنجاز',
@@ -473,6 +486,18 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
         badgeClass: 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-400 border-blue-300 dark:border-blue-500/30',
         bgLight: 'bg-blue-50/50 dark:bg-blue-950/20',
         borderClass: 'border-blue-200 dark:border-blue-800'
+      };
+    }
+    if (statusKey === 'RETURNED') {
+      return {
+        label: 'گەڕاوەتەوە - لەلای ئێمەیە (Returned)',
+        shortLabel: 'گەڕاوەتەوە (لای ئێمەیە)',
+        citizenStatusTitle: 'دۆسیەکەت گەڕاوەتەوە بۆ ژووری ١٩ و لەلای ئێمە پارێزراوە',
+        citizenStatusDesc: 'ئەم فایلە پێشتر تەسلیم کرابوو، بەڵام دووبارە هاتۆتەوە بۆ ژووری ١٩ و ئێستا لەلای ئێمەیە',
+        citizenAction: 'دۆسیەکەت پارێزراوە لە ژووری ١٩ لەلای ئێمە',
+        badgeClass: 'bg-purple-100 text-purple-900 dark:bg-purple-500/20 dark:text-purple-300 border-purple-300 dark:border-purple-500/40',
+        bgLight: 'bg-purple-50/50 dark:bg-purple-950/20',
+        borderClass: 'border-purple-200 dark:border-purple-800'
       };
     }
     return {
@@ -947,6 +972,7 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
                         {result.status === 'IN_PROGRESS' && <Clock className="w-7 h-7 sm:w-9 sm:h-9 text-amber-600 dark:text-amber-400" />}
                         {result.status === 'NOT_CONTACTED' && <PhoneMissed className="w-7 h-7 sm:w-9 sm:h-9 text-orange-600 dark:text-orange-400" />}
                         {result.status === 'DELIVERED' && <PackageCheck className="w-7 h-7 sm:w-9 sm:h-9 text-blue-600 dark:text-blue-400" />}
+                        {result.status === 'RETURNED' && <RotateCcw className="w-7 h-7 sm:w-9 sm:h-9 text-purple-600 dark:text-purple-400" />}
                         {result.status === 'NEEDS_DOCS' && <AlertCircle className="w-7 h-7 sm:w-9 sm:h-9 text-rose-600 dark:text-rose-400" />}
                       </div>
                       <div>

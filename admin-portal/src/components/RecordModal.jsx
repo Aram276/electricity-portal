@@ -187,6 +187,12 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
         completionDate: '',
         receiverName: '',
         deliveredBy: ''
+      } : {}),
+      ...(newStatus === 'RETURNED' ? {
+        deliveredDate: '',
+        receiverName: '',
+        deliveredBy: '',
+        returnDate: prev.returnDate || getKurdistanDate()
       } : {})
     }));
   };
@@ -202,6 +208,7 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
     const isDelivered = formData.status === 'DELIVERED';
     const isCompleted = formData.status === 'COMPLETED';
     const isInProgress = formData.status === 'IN_PROGRESS';
+    const isReturned = formData.status === 'RETURNED';
 
     const cleanData = {
       ...formData,
@@ -221,6 +228,11 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
       cleanData.completionDate = null;
       cleanData.receiverName = '';
       cleanData.deliveredBy = '';
+    } else if (isReturned) {
+      cleanData.deliveredDate = null;
+      cleanData.receiverName = '';
+      cleanData.deliveredBy = '';
+      cleanData.returnDate = formData.returnDate || getKurdistanDateTime(false);
     } else if (isCompleted) {
       cleanData.deliveredDate = null;
       cleanData.receiverName = '';

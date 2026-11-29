@@ -999,6 +999,7 @@ export default function SpecialFilesTab({
                           <option value="IN_PROGRESS">🟡 لە کاردایە</option>
                           <option value="COMPLETED">🟢 وەرگیراوەتەوە</option>
                           <option value="DELIVERED">🔵 تەسلیمکراوە</option>
+                          <option value="RETURNED">🟣 گەڕاوەتەوە (لای ئێمەیە)</option>
                         </select>
                       ) : (
                         <span className={`px-2.5 py-1 rounded-full text-xs font-black border ${status.badgeClass}`}>
@@ -1250,6 +1251,7 @@ export default function SpecialFilesTab({
                             <option value="IN_PROGRESS">لە کاردایە</option>
                             <option value="COMPLETED">وەرگیراوەتەوە</option>
                             <option value="DELIVERED">تەسلیمکراوە</option>
+                            <option value="RETURNED">گەڕاوەتەوە</option>
                           </select>
                         ) : (
                           <span className={`px-2 py-1 rounded-lg text-xs font-black border ${status.badgeClass}`}>
@@ -1439,6 +1441,7 @@ export default function SpecialFilesTab({
                     <option value="IN_PROGRESS">🟡 لە کاردایە</option>
                     <option value="COMPLETED">🟢 وەرگیراوەتەوە</option>
                     <option value="DELIVERED">🔵 تەسلیمکراوە</option>
+                    <option value="RETURNED">🟣 گەڕاوەتەوە (لای ئێمەیە)</option>
                   </select>
                 </div>
               </div>

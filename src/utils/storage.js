@@ -131,6 +131,10 @@ export function deduplicateRecords(records) {
         merged.completionDate = null;
         merged.receiverName = '';
         merged.deliveredBy = '';
+      } else if (winner.status === 'RETURNED') {
+        merged.deliveredDate = null;
+        merged.receiverName = '';
+        merged.deliveredBy = '';
       }
       targetMap.set(key, merged);
     }

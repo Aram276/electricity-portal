@@ -75,15 +75,24 @@ export function detectColumnMapping(headers) {
 export function normalizeStatus(val, dateVal, receiveVal) {
   const str = String(val || '').trim().toLowerCase();
 
-  // 1. Explicit NOT DONE / IN PROGRESS / پێنەدراوە / وەرنەگیراوەتەوە / لە کاردایە / هاتووەتەوە
+  // 0. Explicit RETURNED (گەڕاوەتەوە / هاتۆتەوە)
+  if (
+    str === 'returned' ||
+    str.includes('گەڕاوەتەوە') ||
+    str.includes('گەراوەتەوە') ||
+    str.includes('هاتۆتەوە') ||
+    str.includes('هاتووەتەوە')
+  ) {
+    return 'RETURNED';
+  }
+
+  // 1. Explicit NOT DONE / IN PROGRESS / پێنەدراوە / وەرنەگیراوەتەوە / لە کاردایە
   if (
     str === 'not done' ||
     str === 'not_done' ||
     str.includes('پێنەدراو') ||
     str.includes('پینەدراو') ||
     str.includes('وەرنەگیراو') ||
-    str.includes('هاتووەتەوە') ||
-    str.includes('هاتۆتەوە') ||
     str.includes('لە کاردایە') ||
     str.includes('لە کاردایه') ||
     str.includes('چاوەڕێ') ||
@@ -308,6 +317,9 @@ export function exportToExcel(records, filename = 'co2_file_records.xlsx') {
     } else if (r.status === 'DELIVERED') {
       statusEng = 'Delivered';
       statusKurdish = 'تەسلیمکراوەتەوە (Delivered)';
+    } else if (r.status === 'RETURNED') {
+      statusEng = 'Returned';
+      statusKurdish = 'گەڕاوەتەوە - لای ئێمەیە (Returned)';
     }
 
     const kycText = r.kycStatus === 'DONE_BY_US' ? 'ئێمە کردمان' : (r.kycStatus === 'PRE_VERIFIED' ? 'پێشتر کراوە (دەرەکی)' : 'نەکراوە');
