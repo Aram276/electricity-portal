@@ -77,6 +77,7 @@ let latestCloudSpecial = [];
 let latestCloudTombstones = {}; // key -> deletedTimestampMs
 let hasLoadedCloudRegular = false;
 let activeSavesCount = 0;
+let cloudWriteQueue = Promise.resolve();
 
 const PERM_DELETED_STORAGE_KEY = 'electricity_portal_permanently_deleted_keys_v2';
 const PENDING_OFFLINE_KEY = 'electricity_portal_pending_offline_keys_v1';
@@ -573,23 +574,115 @@ export function subscribeToCloudRecords(onUpdateCallback) {
 }
 
 /**
- * Save updated records to Firestore Cloud safely across multiple laptops.
- * Performs a fresh-cloud-read + timestamp/tombstone merge before writing chunks so two staff
- * editing different records on different laptops NEVER overwrite each other's changes!
+ * Pure merge engine for cloud writes:
+ * - Preserves concurrent edits made on other laptops
+ * - Replaces old cloud copies cleanly when a record's fileNumber or isSpecial flag was edited (no duplicates!)
+ * - Respects tombstones & explicit deletes so deleted records never resurrect
  */
-export async function saveRecordsToCloud(records, options = {}) {
+export function mergeRecordsForCloudWrite({
+  freshAll = [],
+  localCleaned = [],
+  tombstones = {},
+  touchedKeys = [],
+  deletedKeys = [],
+  unmarkKeys = [],
+  replacedKeys = [],
+  pendingOfflineKeys = []
+}) {
+  const touchedSet = new Set(touchedKeys || []);
+  const deletedSet = new Set(deletedKeys || []);
+  const unmarkSet = new Set(unmarkKeys || []);
+  const replacedSet = new Set(replacedKeys || []);
+  const pendingSet = new Set(pendingOfflineKeys || []);
+
+  // Track IDs of records explicitly modified in this save so renamed/moved records don't duplicate
+  const touchedLocalById = new Map();
+  localCleaned.forEach(localRec => {
+    if (!localRec || localRec.isDeleted) return;
+    const key = getCanonicalRecordKey(localRec);
+    const recKeys = buildRecordKeys(localRec);
+    const isTouched = (key && touchedSet.has(key)) || recKeys.some(k => touchedSet.has(k));
+    const idStr = String(localRec.id || '').trim();
+    if (isTouched && idStr) {
+      touchedLocalById.set(idStr, localRec);
+    }
+  });
+
+  const mergedMap = new Map();
+  const hasCloudBaseline = freshAll.length > 0;
+
+  freshAll.forEach(cloudRec => {
+    if (!cloudRec || cloudRec.isDeleted) return;
+    const key = getCanonicalRecordKey(cloudRec);
+    if (!key) return;
+    const recKeys = buildRecordKeys(cloudRec);
+    const recTs = getRecordTimestamp(cloudRec);
+
+    // Drop if explicitly deleted or replaced (e.g. fileNumber renamed or isSpecial toggled)
+    if (deletedSet.has(key) || recKeys.some(k => deletedSet.has(k))) return;
+    if (replacedSet.has(key) || recKeys.some(k => replacedSet.has(k))) return;
+
+    // Drop stale cloud copy if the exact same record ID was edited locally (even if canonical key changed!)
+    const cloudId = String(cloudRec.id || '').trim();
+    if (cloudId && touchedLocalById.has(cloudId)) {
+      const localEdited = touchedLocalById.get(cloudId);
+      const newKey = getCanonicalRecordKey(localEdited);
+      if (newKey && newKey !== key) return;
+    }
+
+    if (recKeys.some(k => !unmarkSet.has(k) && tombstones[k] && tombstones[k] >= recTs)) return;
+    mergedMap.set(key, cloudRec);
+  });
+
+  localCleaned.forEach(localRec => {
+    if (!localRec || localRec.isDeleted) return;
+    const key = getCanonicalRecordKey(localRec);
+    if (!key) return;
+    const recKeys = buildRecordKeys(localRec);
+    const localTs = getRecordTimestamp(localRec);
+
+    if (deletedSet.has(key) || recKeys.some(k => deletedSet.has(k))) return;
+    if (recKeys.some(k => !unmarkSet.has(k) && tombstones[k] && tombstones[k] >= localTs)) return;
+
+    const isExplicitlyTouched = touchedSet.has(key) || recKeys.some(k => touchedSet.has(k));
+    const isPendingOffline = pendingSet.has(key) || recKeys.some(k => pendingSet.has(k));
+
+    if (!mergedMap.has(key)) {
+      // Only add local records absent from cloud if newly created/touched, pending offline, or cloud was empty
+      if (!hasCloudBaseline || isExplicitlyTouched || isPendingOffline || touchedSet.size === 0) {
+        mergedMap.set(key, localRec);
+      }
+    } else {
+      const cloudRec = mergedMap.get(key);
+      const cloudTs = getRecordTimestamp(cloudRec);
+      if (isExplicitlyTouched || localTs >= cloudTs) {
+        mergedMap.set(key, localRec);
+      }
+    }
+  });
+
+  return deduplicateRecords(Array.from(mergedMap.values())).filter(r => r && !r.isDeleted);
+}
+
+/**
+ * Save updated records to Firestore Cloud safely across multiple laptops.
+ * Serialized through cloudWriteQueue so rapid back-to-back saves NEVER race, while optimistic UI stays instant!
+ */
+export function saveRecordsToCloud(records, options = {}) {
   const {
     isFullReplace = false,
     touchedKeys = null,
     deletedKeys = null,
-    unmarkKeys = null
+    unmarkKeys = null,
+    replacedKeys = null
   } = options || {};
 
   activeSavesCount++;
   const now = Date.now();
-  const touchedSet = new Set(touchedKeys ? Array.from(touchedKeys) : []);
-  const deletedSet = new Set(deletedKeys ? Array.from(deletedKeys) : []);
-  const unmarkSet = new Set(unmarkKeys ? Array.from(unmarkKeys) : []);
+  const touchedList = touchedKeys ? Array.from(touchedKeys) : [];
+  const deletedList = deletedKeys ? Array.from(deletedKeys) : [];
+  const unmarkList = unmarkKeys ? Array.from(unmarkKeys) : [];
+  const replacedList = replacedKeys ? Array.from(replacedKeys) : [];
 
   const localCleaned = deduplicateRecords(records)
     .filter(r => r && !r.isDeleted)
@@ -601,170 +694,155 @@ export async function saveRecordsToCloud(records, options = {}) {
     window.dispatchEvent(new CustomEvent('electricity_records_updated', { detail: localCleaned }));
   } catch (e) {}
 
-  try {
-    // 1. Fetch latest live cloud state BEFORE writing to prevent multi-laptop race overwrites
-    let prevTotalChunks = 0;
-    let finalToWrite = localCleaned;
-    let mergedTombstones = getMergedTombstoneMap();
+  const runSerializedWrite = async () => {
+    const touchedSet = new Set(touchedList);
+    const deletedSet = new Set(deletedList);
+    const unmarkSet = new Set(unmarkList);
 
     try {
-      const fresh = await fetchFreshCloudState();
-      prevTotalChunks = fresh.prevTotalChunks;
+      // 1. Fetch latest live cloud state BEFORE writing to prevent multi-laptop race overwrites
+      let prevTotalChunks = 0;
+      let finalToWrite = localCleaned;
+      let mergedTombstones = getMergedTombstoneMap();
 
-      // Merge cloud tombstones
-      for (const [k, ts] of Object.entries(fresh.tombstones || {})) {
-        if (!mergedTombstones[k] || ts > mergedTombstones[k]) {
-          mergedTombstones[k] = ts;
-        }
-      }
-      // Apply explicit deletes & unmarks from this operation
-      deletedSet.forEach(k => { mergedTombstones[k] = now; });
-      unmarkSet.forEach(k => { delete mergedTombstones[k]; });
-      latestCloudTombstones = pruneTombstones(mergedTombstones);
-      saveLocalTombstoneMap(latestCloudTombstones);
-
-      if (!isFullReplace) {
-        // Merge fresh cloud records + our local records using per-record timestamps & explicit tombstones
-        const mergedMap = new Map();
-        const freshAll = [...fresh.regulars, ...fresh.specials];
-
-        freshAll.forEach(cloudRec => {
-          if (!cloudRec || cloudRec.isDeleted) return;
-          const key = getCanonicalRecordKey(cloudRec);
-          if (!key) return;
-          const recKeys = buildRecordKeys(cloudRec);
-          const recTs = getRecordTimestamp(cloudRec);
-          if (recKeys.some(k => deletedSet.has(k))) return;
-          if (recKeys.some(k => !unmarkSet.has(k) && latestCloudTombstones[k] && latestCloudTombstones[k] >= recTs)) return;
-          mergedMap.set(key, cloudRec);
-        });
-
-        localCleaned.forEach(localRec => {
-          const key = getCanonicalRecordKey(localRec);
-          if (!key) return;
-          const recKeys = buildRecordKeys(localRec);
-          const localTs = getRecordTimestamp(localRec);
-          if (recKeys.some(k => deletedSet.has(k))) return;
-          if (recKeys.some(k => !unmarkSet.has(k) && latestCloudTombstones[k] && latestCloudTombstones[k] >= localTs)) return;
-
-          if (!mergedMap.has(key)) {
-            mergedMap.set(key, localRec);
-          } else {
-            const cloudRec = mergedMap.get(key);
-            const cloudTs = getRecordTimestamp(cloudRec);
-            const isExplicitlyTouched = touchedSet.has(key) || recKeys.some(k => touchedSet.has(k));
-            if (isExplicitlyTouched || localTs >= cloudTs) {
-              mergedMap.set(key, localRec);
-            }
-          }
-        });
-
-        finalToWrite = deduplicateRecords(Array.from(mergedMap.values())).filter(r => r && !r.isDeleted);
-      }
-    } catch (fetchErr) {
-      console.warn('Could not fetch fresh cloud state before merge, proceeding with local state:', fetchErr);
-    }
-
-    const safeSpecials = finalToWrite.filter(r => r && r.isSpecial === true);
-    const safeRegulars = finalToWrite.filter(r => !r.isSpecial);
-
-    // Update in-memory and local cache with merged result
-    latestCloudRegular = safeRegulars;
-    latestCloudSpecial = safeSpecials;
-    hasLoadedCloudRegular = true;
-    saveRecords(finalToWrite);
-
-    // 2. Write tombstones if modified
-    if (deletedSet.size > 0 || unmarkSet.size > 0) {
-      await setDoc(TOMBSTONES_DOC_REF, {
-        keys: latestCloudTombstones,
-        lastUpdated: new Date().toISOString()
-      });
-    }
-
-    // 3. Save special records to dedicated special document
-    const sanitizedSpecials = safeSpecials.map(sanitizeRecordForCloud).filter(Boolean);
-    await setDoc(SPECIAL_DOC_REF, {
-      records: sanitizedSpecials,
-      lastUpdated: new Date().toISOString(),
-      updatedBy: 'Admin',
-      count: sanitizedSpecials.length
-    });
-
-    // 4. Chunk regular records into safe 350-item blocks
-    const sanitizedRegulars = safeRegulars.map(sanitizeRecordForCloud).filter(Boolean);
-    const chunks = [];
-    for (let i = 0; i < sanitizedRegulars.length; i += CHUNK_SIZE) {
-      chunks.push(sanitizedRegulars.slice(i, i + CHUNK_SIZE));
-    }
-
-    await Promise.all(
-      chunks.map((chunk, idx) =>
-        setDoc(getChunkDocRef(idx), {
-          chunkIndex: idx,
-          records: chunk,
-          count: chunk.length,
-          lastUpdated: new Date().toISOString(),
-          updatedBy: 'Admin'
-        })
-      )
-    );
-
-    // 5. Update meta manifest document AFTER chunks are written
-    await setDoc(META_DOC_REF, {
-      totalChunks: chunks.length,
-      totalRecords: sanitizedRegulars.length,
-      lastUpdated: new Date().toISOString(),
-      updatedBy: 'Admin'
-    });
-
-    // 6. Clear orphaned chunks using prevTotalChunks read BEFORE overwriting META_DOC_REF!
-    if (prevTotalChunks > chunks.length) {
-      const cleanupPromises = [];
-      for (let c = chunks.length; c < prevTotalChunks; c++) {
-        cleanupPromises.push(setDoc(getChunkDocRef(c), { chunkIndex: c, records: [], count: 0 }));
-      }
-      await Promise.all(cleanupPromises);
-    }
-
-    // Backwards compatibility for legacy single-doc listeners if small enough
-    if (sanitizedRegulars.length <= 400) {
       try {
-        await setDoc(DOC_REF, {
-          records: sanitizedRegulars,
-          lastUpdated: new Date().toISOString(),
-          updatedBy: 'Admin',
-          count: sanitizedRegulars.length
+        const fresh = await fetchFreshCloudState();
+        prevTotalChunks = fresh.prevTotalChunks;
+
+        // Merge cloud tombstones
+        for (const [k, ts] of Object.entries(fresh.tombstones || {})) {
+          if (!mergedTombstones[k] || ts > mergedTombstones[k]) {
+            mergedTombstones[k] = ts;
+          }
+        }
+        // Apply explicit deletes & unmarks from this operation
+        deletedSet.forEach(k => { mergedTombstones[k] = now; });
+        unmarkSet.forEach(k => { delete mergedTombstones[k]; });
+        latestCloudTombstones = pruneTombstones(mergedTombstones);
+        saveLocalTombstoneMap(latestCloudTombstones);
+
+        if (!isFullReplace) {
+          finalToWrite = mergeRecordsForCloudWrite({
+            freshAll: [...fresh.regulars, ...fresh.specials],
+            localCleaned,
+            tombstones: latestCloudTombstones,
+            touchedKeys: touchedList,
+            deletedKeys: deletedList,
+            unmarkKeys: unmarkList,
+            replacedKeys: replacedList,
+            pendingOfflineKeys: Array.from(getPendingOfflineKeys())
+          });
+        }
+      } catch (fetchErr) {
+        console.warn('Could not fetch fresh cloud state before merge, proceeding with local state:', fetchErr);
+      }
+
+      const safeSpecials = finalToWrite.filter(r => r && r.isSpecial === true);
+      const safeRegulars = finalToWrite.filter(r => !r.isSpecial);
+
+      // Update in-memory and local cache with merged result
+      latestCloudRegular = safeRegulars;
+      latestCloudSpecial = safeSpecials;
+      hasLoadedCloudRegular = true;
+      saveRecords(finalToWrite);
+
+      // 2. Write tombstones if modified
+      if (deletedSet.size > 0 || unmarkSet.size > 0) {
+        await setDoc(TOMBSTONES_DOC_REF, {
+          keys: latestCloudTombstones,
+          lastUpdated: new Date().toISOString()
         });
-      } catch (e) {}
-    }
+      }
 
-    // Clear pending offline queue for successfully uploaded records
-    const pending = getPendingOfflineKeys();
-    if (pending.size > 0) {
-      finalToWrite.forEach(r => {
-        const k = getCanonicalRecordKey(r);
-        if (k) pending.delete(k);
+      // 3. Save special records to dedicated special document
+      const sanitizedSpecials = safeSpecials.map(sanitizeRecordForCloud).filter(Boolean);
+      await setDoc(SPECIAL_DOC_REF, {
+        records: sanitizedSpecials,
+        lastUpdated: new Date().toISOString(),
+        updatedBy: 'Admin',
+        count: sanitizedSpecials.length
       });
-      deletedSet.forEach(k => pending.delete(k));
-      savePendingOfflineKeys(pending);
-    }
 
-    // Broadcast merged final result to React UI
-    try {
-      window.dispatchEvent(new CustomEvent('electricity_records_updated', { detail: finalToWrite }));
-    } catch (e) {}
-  } catch (error) {
-    console.error('Failed to save records to Firestore Cloud (queued offline):', error);
-    // Mark touched keys as pending offline so they survive until connectivity returns
-    const pending = getPendingOfflineKeys();
-    touchedSet.forEach(k => pending.add(k));
-    savePendingOfflineKeys(pending);
-  } finally {
-    setTimeout(() => {
-      activeSavesCount = Math.max(0, activeSavesCount - 1);
-    }, 600);
-  }
+      // 4. Chunk regular records into safe 350-item blocks
+      const sanitizedRegulars = safeRegulars.map(sanitizeRecordForCloud).filter(Boolean);
+      const chunks = [];
+      for (let i = 0; i < sanitizedRegulars.length; i += CHUNK_SIZE) {
+        chunks.push(sanitizedRegulars.slice(i, i + CHUNK_SIZE));
+      }
+
+      await Promise.all(
+        chunks.map((chunk, idx) =>
+          setDoc(getChunkDocRef(idx), {
+            chunkIndex: idx,
+            records: chunk,
+            count: chunk.length,
+            lastUpdated: new Date().toISOString(),
+            updatedBy: 'Admin'
+          })
+        )
+      );
+
+      // 5. Update meta manifest document AFTER chunks are written
+      await setDoc(META_DOC_REF, {
+        totalChunks: chunks.length,
+        totalRecords: sanitizedRegulars.length,
+        lastUpdated: new Date().toISOString(),
+        updatedBy: 'Admin'
+      });
+
+      // 6. Clear orphaned chunks using prevTotalChunks read BEFORE overwriting META_DOC_REF!
+      if (prevTotalChunks > chunks.length) {
+        const cleanupPromises = [];
+        for (let c = chunks.length; c < prevTotalChunks; c++) {
+          cleanupPromises.push(setDoc(getChunkDocRef(c), { chunkIndex: c, records: [], count: 0 }));
+        }
+        await Promise.all(cleanupPromises);
+      }
+
+      // Backwards compatibility for legacy single-doc listeners if small enough
+      if (sanitizedRegulars.length <= 400) {
+        try {
+          await setDoc(DOC_REF, {
+            records: sanitizedRegulars,
+            lastUpdated: new Date().toISOString(),
+            updatedBy: 'Admin',
+            count: sanitizedRegulars.length
+          });
+        } catch (e) {}
+      }
+
+      // Clear pending offline queue for successfully uploaded records
+      const pending = getPendingOfflineKeys();
+      if (pending.size > 0) {
+        finalToWrite.forEach(r => {
+          const k = getCanonicalRecordKey(r);
+          if (k) pending.delete(k);
+        });
+        deletedSet.forEach(k => pending.delete(k));
+        savePendingOfflineKeys(pending);
+      }
+
+      // Broadcast merged final result to React UI only if no newer local save is queued
+      if (activeSavesCount <= 1) {
+        try {
+          window.dispatchEvent(new CustomEvent('electricity_records_updated', { detail: finalToWrite }));
+        } catch (e) {}
+      }
+    } catch (error) {
+      console.error('Failed to save records to Firestore Cloud (queued offline):', error);
+      // Mark touched keys as pending offline so they survive until connectivity returns
+      const pending = getPendingOfflineKeys();
+      touchedSet.forEach(k => pending.add(k));
+      savePendingOfflineKeys(pending);
+    } finally {
+      setTimeout(() => {
+        activeSavesCount = Math.max(0, activeSavesCount - 1);
+      }, 600);
+    }
+  };
+
+  cloudWriteQueue = cloudWriteQueue.then(runSerializedWrite, runSerializedWrite);
+  return cloudWriteQueue;
 }
 
 /**

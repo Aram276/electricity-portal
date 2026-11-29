@@ -19,7 +19,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { STATUS_CONFIG, DEPARTMENTS, TRANSACTION_TYPES, KYC_CONFIG, getRecordKYC } from '../constants/status';
-import { getKurdistanDate, toLatinDigits } from '../utils/dateUtils';
+import { getKurdistanDate, getKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import { isValidRealFile } from '../utils/storage';
 
 export default function RecordModal({ isOpen, onClose, onSave, editingRecord, initialData, records = [] }) {
@@ -127,7 +127,10 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
         specialNote: currentRecord.specialNote || ''
       });
     } else {
-      const nums = (records || []).map(r => parseInt(r.fileNumber, 10)).filter(n => !isNaN(n) && n > 0);
+      const nums = (records || [])
+        .filter(r => r && !r.isSpecial)
+        .map(r => parseInt(r.fileNumber, 10))
+        .filter(n => !isNaN(n) && n > 0);
       const maxNum = nums.length ? Math.max(933, ...nums) : 933;
       const nextNum = maxNum + 1;
 

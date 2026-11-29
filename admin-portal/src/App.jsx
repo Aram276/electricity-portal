@@ -12,7 +12,8 @@ import {
   setAdminAuthenticated,
   deduplicateRecords,
   getStoredTrash,
-  isValidRealFile
+  isValidRealFile,
+  getCanonicalRecordKey
 } from './utils/storage';
 import {
   subscribeToCloudRecords,
@@ -430,10 +431,12 @@ export default function App() {
     });
 
     let savedRecordRef = processedData;
+    const replacedKeys = [];
 
     if (recordId) {
       updated = records.map(r => {
         if (r.id === recordId) {
+          const oldKey = getCanonicalRecordKey(r);
           const merged = { ...r, ...processedData };
           if (processedData.status === 'IN_PROGRESS') {
             merged.deliveredDate = null;
@@ -444,6 +447,10 @@ export default function App() {
             merged.deliveredDate = null;
             merged.receiverName = '';
             merged.deliveredBy = '';
+          }
+          const newKey = getCanonicalRecordKey(merged);
+          if (oldKey && newKey && oldKey !== newKey) {
+            replacedKeys.push(oldKey);
           }
           savedRecordRef = merged;
           return merged;
@@ -496,7 +503,7 @@ export default function App() {
     const cleaned = deduplicateRecords(updated);
     const touchedKeys = buildRecordKeys(savedRecordRef);
     setRecords(cleaned);
-    saveRecordsToCloud(cleaned, { touchedKeys, unmarkKeys: touchedKeys });
+    saveRecordsToCloud(cleaned, { touchedKeys, unmarkKeys: touchedKeys, replacedKeys });
   };
 
   // Bulk Edit custom fields on multiple records
@@ -506,15 +513,21 @@ export default function App() {
     const idSet = new Set(ids);
     const nowTs = Date.now();
     const touched = [];
+    const replacedKeys = [];
 
     const updated = records.map(r => {
       if (idSet.has(r.id)) {
+        const oldKey = getCanonicalRecordKey(r);
         const nextRec = {
           ...r,
           ...updates,
           handledBy: updates.handledBy || r.handledBy || staffName,
           updatedAt: nowTs
         };
+        const newKey = getCanonicalRecordKey(nextRec);
+        if (oldKey && newKey && oldKey !== newKey) {
+          replacedKeys.push(oldKey);
+        }
         touched.push(nextRec);
         return nextRec;
       }
@@ -524,7 +537,7 @@ export default function App() {
     const cleaned = deduplicateRecords(updated);
     const touchedKeys = collectKeysForRecords(touched);
     setRecords(cleaned);
-    saveRecordsToCloud(cleaned, { touchedKeys });
+    saveRecordsToCloud(cleaned, { touchedKeys, unmarkKeys: touchedKeys, replacedKeys });
     showToast(`دەستکاریکردنی بەکۆمەڵ بۆ ${ids.length} فایل بە سەرکەوتوویی ئەنجامدرا`, 'success');
     logActivity('STATUS_CHANGE', `دەستکاریکردنی بەکۆمەڵی (${ids.length}) فایل (لەلایەن: ${staffName})`, { count: ids.length });
   };
