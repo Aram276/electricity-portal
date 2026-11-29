@@ -33,21 +33,9 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { STATUS_CONFIG, getRecordKYC } from '../constants/status';
-import { formatKurdistanDateTime, getKurdistanDate, getKurdistanDateTime } from '../utils/dateUtils';
+import { formatKurdistanDateTime, getKurdistanDate, getKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import { exportToExcel } from '../utils/excelHelper';
 import { generateWhatsAppUrl } from '../utils/whatsappHelper';
-
-// Normalizers for fuzzy search
-function toLatinDigits(str) {
-  if (!str && str !== 0) return '';
-  const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-  const persian = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-  let res = String(str);
-  for (let i = 0; i < 10; i++) {
-    res = res.replace(new RegExp(eastern[i], 'g'), String(i)).replace(new RegExp(persian[i], 'g'), String(i));
-  }
-  return res;
-}
 
 function matchFlexiblePhone(recordPhone, searchPhoneQuery) {
   if (!recordPhone || !searchPhoneQuery) return false;
@@ -465,7 +453,7 @@ export default function SpecialFilesTab({
     <div className="space-y-6 sm:space-y-8 animate-fadeIn font-kurdish text-right" dir="rtl">
       
       {/* ── HERO BANNER: SPECIAL & VIP ARCHIVES ── */}
-      <div className="relative overflow-hidden rounded-3xl ios-glass border border-amber-500/40 p-6 sm:p-8 md:p-10 shadow-2xl backdrop-blur-2xl">
+      <div className="relative overflow-hidden rounded-3xl ios-glass border border-amber-500/40 p-6 sm:p-8 md:p-10 shadow-2xl backdrop-blur-md">
         <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/20 rounded-full blur-3xl -mr-20 -mt-20 pointer-events-none"></div>
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
@@ -501,7 +489,7 @@ export default function SpecialFilesTab({
               type="button"
               onClick={handleExportSpecial}
               disabled={specialRecords.length === 0}
-              className="px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl bg-white/80 hover:bg-white dark:bg-slate-900/80 dark:hover:bg-slate-800 text-amber-900 dark:text-amber-300 font-black text-xs sm:text-sm flex items-center gap-2 border border-amber-500/40 shadow-md backdrop-blur-xl transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+              className="px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl bg-white/80 hover:bg-white dark:bg-slate-900/80 dark:hover:bg-slate-800 text-amber-900 dark:text-amber-300 font-black text-xs sm:text-sm flex items-center gap-2 border border-amber-500/40 shadow-md backdrop-blur-md transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>هەناردەی ئێکسڵ ({specialRecords.length})</span>

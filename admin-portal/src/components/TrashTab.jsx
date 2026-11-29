@@ -148,7 +148,7 @@ export default function TrashTab({
   return (
     <div className="space-y-6 animate-fadeIn font-kurdish">
       {/* Top Banner / Stats */}
-      <div className="bg-gradient-to-r from-red-900/40 via-slate-900/80 to-amber-950/40 border border-red-500/30 rounded-3xl p-5 sm:p-6 backdrop-blur-xl shadow-2xl relative overflow-hidden">
+      <div className="bg-gradient-to-r from-red-900/40 via-slate-900/80 to-amber-950/40 border border-red-500/30 rounded-3xl p-5 sm:p-6 backdrop-blur-md shadow-2xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-red-500/10 rounded-full blur-3xl pointer-events-none" />
         
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 relative z-10">
@@ -184,7 +184,7 @@ export default function TrashTab({
       </div>
 
       {/* Action and Search Bar */}
-      <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-lg space-y-4">
+      <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-lg space-y-4">
         <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
           
           {/* Search Input */}

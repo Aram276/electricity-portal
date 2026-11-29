@@ -17,19 +17,7 @@ import {
   Check
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { getKurdistanDateTime } from '../utils/dateUtils';
-
-// Numerals converter
-function toLatinDigits(str) {
-  if (!str && str !== 0) return '';
-  const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-  const persian = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-  let res = String(str);
-  for (let i = 0; i < 10; i++) {
-    res = res.replace(new RegExp(eastern[i], 'g'), String(i)).replace(new RegExp(persian[i], 'g'), String(i));
-  }
-  return res;
-}
+import { getKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 
 function matchFlexiblePhone(recordPhone, searchPhoneQuery) {
   if (!recordPhone || !searchPhoneQuery) return false;

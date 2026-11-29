@@ -54,7 +54,7 @@ export default function ScrollNavigator() {
           type="button"
           onClick={scrollToTop}
           title="چوونە سەرەوەی پەڕە"
-          className="group relative flex items-center justify-center w-12 h-12 rounded-2xl bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-amber-400 border border-amber-500/30 dark:border-amber-500/40 shadow-xl shadow-amber-500/10 hover:shadow-amber-500/30 hover:border-amber-500 hover:scale-105 active:scale-95 transition-all duration-300 backdrop-blur-xl cursor-pointer"
+          className="group relative flex items-center justify-center w-12 h-12 rounded-2xl bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-amber-400 border border-amber-500/30 dark:border-amber-500/40 shadow-xl shadow-amber-500/10 hover:shadow-amber-500/30 hover:border-amber-500 hover:scale-105 active:scale-95 transition-all duration-300 backdrop-blur-md cursor-pointer"
         >
           <ArrowUp className="w-5 h-5 text-amber-600 dark:text-amber-400 group-hover:-translate-y-0.5 transition-transform" />
           {/* Tooltip on hover */}
@@ -70,7 +70,7 @@ export default function ScrollNavigator() {
           type="button"
           onClick={scrollToBottom}
           title="چوونە خوارەوەی پەڕە"
-          className="group relative flex items-center justify-center w-12 h-12 rounded-2xl bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-amber-400 border border-amber-500/30 dark:border-amber-500/40 shadow-xl shadow-amber-500/10 hover:shadow-amber-500/30 hover:border-amber-500 hover:scale-105 active:scale-95 transition-all duration-300 backdrop-blur-xl cursor-pointer"
+          className="group relative flex items-center justify-center w-12 h-12 rounded-2xl bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-amber-400 border border-amber-500/30 dark:border-amber-500/40 shadow-xl shadow-amber-500/10 hover:shadow-amber-500/30 hover:border-amber-500 hover:scale-105 active:scale-95 transition-all duration-300 backdrop-blur-md cursor-pointer"
         >
           <ArrowDown className="w-5 h-5 text-amber-600 dark:text-amber-400 group-hover:translate-y-0.5 transition-transform" />
           {/* Tooltip on hover */}

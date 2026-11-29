@@ -314,7 +314,7 @@ export default function RunakiSmartScanner({
         <div className="absolute bottom-10 left-10 w-48 h-48 bg-blue-500/10 rounded-full blur-3xl pointer-events-none -z-0"></div>
 
         {/* Modal Header */}
-        <div className="relative z-10 px-5 sm:px-6 pt-5 pb-4 border-b border-white/5 flex items-center justify-between bg-slate-900/40 backdrop-blur-xl shrink-0">
+        <div className="relative z-10 px-5 sm:px-6 pt-5 pb-4 border-b border-white/5 flex items-center justify-between bg-slate-900/40 backdrop-blur-md shrink-0">
           <div className="flex items-center gap-3">
             <div className="relative flex items-center justify-center">
               <img 

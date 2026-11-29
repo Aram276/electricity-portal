@@ -41,7 +41,7 @@ import {
 } from 'lucide-react';
 import { STATUS_CONFIG, FILE_TYPES, KYC_CONFIG, getRecordKYC } from '../constants/status';
 import { exportToExcel } from '../utils/excelHelper';
-import { getKurdistanDateTime, getKurdistanDate, formatKurdistanDateTime } from '../utils/dateUtils';
+import { getKurdistanDateTime, getKurdistanDate, formatKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import RoonakiLogo from './RoonakiLogo';
 import DailyIntake from './DailyIntake';
 import SettingsTab from './SettingsTab';
@@ -71,18 +71,6 @@ import {
 } from '../utils/permissions';
 
 const AnalyticsTab = lazy(() => import('./AnalyticsTab'));
-
-// Convert Arabic & Persian / Kurdish numerals (٠-٩, ۰-۹) to standard Latin digits (0-9)
-function toLatinDigits(str) {
-  if (!str && str !== 0) return '';
-  const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-  const persian = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-  let res = String(str);
-  for (let i = 0; i < 10; i++) {
-    res = res.replace(new RegExp(eastern[i], 'g'), String(i)).replace(new RegExp(persian[i], 'g'), String(i));
-  }
-  return res;
-}
 
 // Ultra-Smart Kurdish fuzzy text normalizer
 function normalizeKurdishFuzzy(str) {
@@ -165,37 +153,10 @@ function matchFlexiblePhone(recordPhone, searchPhoneQuery) {
   return false;
 }
 
-// 60FPS Smooth Animated Live Counter (0 -> target)
-function AnimatedCounter({ value, duration = 1000 }) {
-  const [displayCount, setDisplayCount] = useState(0);
-
-  useEffect(() => {
-    const end = typeof value === 'number' ? value : parseInt(value, 10) || 0;
-    if (end === 0) {
-      setDisplayCount(0);
-      return;
-    }
-    const startTime = performance.now();
-    let animId;
-
-    const update = (now) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(elapsed / duration, 1);
-      const ease = 1 - Math.pow(1 - progress, 3);
-      setDisplayCount(Math.round(ease * end));
-
-      if (progress < 1) {
-        animId = requestAnimationFrame(update);
-      } else {
-        setDisplayCount(end);
-      }
-    };
-
-    animId = requestAnimationFrame(update);
-    return () => cancelAnimationFrame(animId);
-  }, [value, duration]);
-
-  return <span>{displayCount.toLocaleString('en-US')}</span>;
+// Instant Zero-Jank Counter (eliminates 7 simultaneous 60FPS React setState loops)
+function AnimatedCounter({ value }) {
+  const num = typeof value === 'number' ? value : parseInt(value, 10) || 0;
+  return <span>{num.toLocaleString('en-US')}</span>;
 }
 
 // 3-Dots Interactive Actions Popover Menu Component (کردارەکان ⁝)
@@ -668,146 +629,160 @@ export default function AdminDashboard({
     };
   }, [records]);
 
-  // Filtered & Sorted Records (Fast & Memoized)
+  // Pre-index records ONCE when records change so typing/filtering/sorting stays <1ms
+  const indexedRecords = useMemo(() => {
+    const safeRecords = Array.isArray(records) ? records : [];
+    return safeRecords.map(record => {
+      if (!record) return null;
+      const fileStr = String(record.fileNumber || '').trim();
+      const fileLower = fileStr.toLowerCase();
+      const accStr = toLatinDigits(String(record.accountNumber || '')).trim();
+      const phoneDigits = toLatinDigits(String(record.phoneNumber || '')).replace(/[^0-9]/g, '');
+      const phoneCore = phoneDigits.replace(/^(00964|964|0)+/, '');
+      const phoneNoZero = phoneDigits.replace(/^0+/, '');
+      const fuzzyName = normalizeKurdishFuzzy(record.citizenName || '');
+      const compactName = fuzzyName.replace(/\s+/g, '');
+      const fuzzyReceiver = normalizeKurdishFuzzy(record.receiverName || '');
+      const isPhoneMissing = !record.phoneNumber || record.phoneNumber === 'نیە' || record.phoneNumber.trim() === '';
+      const isIdMissing = !record.accountNumber || record.accountNumber === 'نیە' || record.accountNumber.trim() === '' || record.accountNumber === '-';
+      const hasReceiver = Boolean(record.receiverName && record.receiverName.trim() !== '');
+      const hasRealName = Boolean(
+        record.hasRealName === true ||
+        (record.citizenName && record.citizenName !== 'هاوبەشی کارەبا' && record.citizenName.trim() !== '' && !record.citizenName.startsWith('مانگی '))
+      );
+      const kycVal = getRecordKYC(record);
+
+      return {
+        record,
+        fileStr,
+        fileLower,
+        accStr,
+        phoneDigits,
+        phoneCore,
+        phoneNoZero,
+        fuzzyName,
+        compactName,
+        fuzzyReceiver,
+        isPhoneMissing,
+        isIdMissing,
+        hasReceiver,
+        hasRealName,
+        kycVal
+      };
+    }).filter(Boolean);
+  }, [records]);
+
+  // Filtered & Sorted Records (Pre-indexed O(N) filter + single-pass score calculation)
   const filteredRecords = useMemo(() => {
     const rawSearch = deferredSearchTerm.trim();
-    const latinQ = toLatinDigits(rawSearch);
-    const fuzzyQ = normalizeKurdishFuzzy(rawSearch);
-    const compactFuzzyQ = fuzzyQ.replace(/\s+/g, '');
-    const cleanDigitsQ = latinQ.replace(/[^0-9]/g, '');
+    const latinQ = rawSearch ? toLatinDigits(rawSearch) : '';
+    const fuzzyQ = rawSearch ? normalizeKurdishFuzzy(rawSearch) : '';
+    const compactFuzzyQ = fuzzyQ ? fuzzyQ.replace(/\s+/g, '') : '';
+    const cleanDigitsQ = latinQ ? latinQ.replace(/[^0-9]/g, '') : '';
+    const qCore = cleanDigitsQ ? cleanDigitsQ.replace(/^(00964|964|0)+/, '') : '';
+    const qNoZero = cleanDigitsQ ? cleanDigitsQ.replace(/^0+/, '') : '';
+    const hasPhoneQuery = cleanDigitsQ.length >= 2;
 
-    const safeRecords = Array.isArray(records) ? records : [];
-    const filtered = safeRecords.filter(record => {
-      if (!record) return false;
+    const matches = [];
+
+    for (let i = 0; i < indexedRecords.length; i++) {
+      const item = indexedRecords[i];
+      const record = item.record;
 
       // CRITICAL SEPARATION: Regular Dashboard Tab NEVER shows special records unless explicitly requested
       if (record.isSpecial && dataFilter !== 'SPECIAL_ONLY') {
-        return false;
-      }
-
-      // Search matching
-      if (rawSearch) {
-        const fuzzyName = normalizeKurdishFuzzy(record.citizenName || '');
-        const compactName = fuzzyName.replace(/\s+/g, '');
-        const fileStr = String(record.fileNumber || '').trim().toLowerCase();
-        const accStr = toLatinDigits(String(record.accountNumber || '')).trim();
-        const fuzzyReceiver = normalizeKurdishFuzzy(record.receiverName || '');
-
-        const matchName = fuzzyName.includes(fuzzyQ) || compactName.includes(compactFuzzyQ);
-        const matchFile = cleanDigitsQ && (fileStr === cleanDigitsQ || fileStr === compactFuzzyQ || fileStr.includes(cleanDigitsQ));
-        const matchAcc = cleanDigitsQ && accStr.includes(cleanDigitsQ);
-        const matchPhone = matchFlexiblePhone(record.phoneNumber, rawSearch);
-        const matchReceiver = fuzzyReceiver.includes(fuzzyQ);
-
-        if (!matchName && !matchFile && !matchAcc && !matchPhone && !matchReceiver) {
-          return false;
-        }
+        continue;
       }
 
       // Status Filter
       if (statusFilter !== 'ALL' && record.status !== statusFilter) {
-        return false;
+        continue;
       }
 
       // Data Completeness & File Type Filter
       if (dataFilter !== 'ALL') {
-        const isPhoneMissing = !record.phoneNumber || record.phoneNumber === 'نیە' || record.phoneNumber.trim() === '';
-        const isIdMissing = !record.accountNumber || record.accountNumber === 'نیە' || record.accountNumber.trim() === '' || record.accountNumber === '-';
-        const hasReceiver = Boolean(record.receiverName && record.receiverName.trim() !== '');
-        const hasRealName = Boolean(
-          record.hasRealName === true ||
-          (record.citizenName && record.citizenName !== 'هاوبەشی کارەبا' && record.citizenName.trim() !== '' && !record.citizenName.startsWith('مانگی '))
-        );
-        const kycVal = getRecordKYC(record);
+        if (dataFilter === 'SPECIAL_ONLY' && !record.isSpecial) continue;
+        if (dataFilter === 'YELLOW_FOLDER' && record.fileType !== 'YELLOW_FOLDER') continue;
+        if (dataFilter === 'PAPER' && record.fileType === 'YELLOW_FOLDER') continue;
 
-        if (dataFilter === 'SPECIAL_ONLY' && !record.isSpecial) return false;
-        if (dataFilter === 'YELLOW_FOLDER' && record.fileType !== 'YELLOW_FOLDER') return false;
-        if (dataFilter === 'PAPER' && record.fileType === 'YELLOW_FOLDER') return false;
+        if (dataFilter === 'KYC_DONE_BY_US' && item.kycVal !== 'DONE_BY_US') continue;
+        if (dataFilter === 'KYC_PRE_VERIFIED' && item.kycVal !== 'PRE_VERIFIED') continue;
+        if (dataFilter === 'KYC_PENDING' && item.kycVal !== 'PENDING') continue;
+        if (dataFilter === 'KYC_DONE' && item.kycVal === 'PENDING') continue;
 
-        if (dataFilter === 'KYC_DONE_BY_US' && kycVal !== 'DONE_BY_US') return false;
-        if (dataFilter === 'KYC_PRE_VERIFIED' && kycVal !== 'PRE_VERIFIED') return false;
-        if (dataFilter === 'KYC_PENDING' && kycVal !== 'PENDING') return false;
-        if (dataFilter === 'KYC_DONE' && kycVal === 'PENDING') return false;
-
-        if (dataFilter === 'NO_PHONE' && !isPhoneMissing) return false;
-        if (dataFilter === 'HAS_PHONE' && isPhoneMissing) return false;
-        if (dataFilter === 'NO_ID' && !isIdMissing) return false;
-        if (dataFilter === 'HAS_ID' && isIdMissing) return false;
-        if (dataFilter === 'WITH_NAME' && !hasRealName) return false;
-        if (dataFilter === 'NO_NAME' && hasRealName) return false;
-        if (dataFilter === 'HAS_RECEIVER' && !hasReceiver) return false;
-        if (dataFilter === 'NO_RECEIVER' && hasReceiver) return false;
-        if (dataFilter === 'INCOMPLETE' && (!isPhoneMissing && !isIdMissing && hasRealName)) return false;
+        if (dataFilter === 'NO_PHONE' && !item.isPhoneMissing) continue;
+        if (dataFilter === 'HAS_PHONE' && item.isPhoneMissing) continue;
+        if (dataFilter === 'NO_ID' && !item.isIdMissing) continue;
+        if (dataFilter === 'HAS_ID' && item.isIdMissing) continue;
+        if (dataFilter === 'WITH_NAME' && !item.hasRealName) continue;
+        if (dataFilter === 'NO_NAME' && item.hasRealName) continue;
+        if (dataFilter === 'HAS_RECEIVER' && !item.hasReceiver) continue;
+        if (dataFilter === 'NO_RECEIVER' && item.hasReceiver) continue;
+        if (dataFilter === 'INCOMPLETE' && (!item.isPhoneMissing && !item.isIdMissing && item.hasRealName)) continue;
       }
 
-      return true;
-    });
+      // Fast Pre-Indexed Search Matching + Single-Pass Score
+      if (rawSearch) {
+        const matchName = Boolean(fuzzyQ && (item.fuzzyName.includes(fuzzyQ) || item.compactName.includes(compactFuzzyQ)));
+        const matchFile = Boolean(cleanDigitsQ && (item.fileLower === cleanDigitsQ || item.fileLower === compactFuzzyQ || item.fileLower.includes(cleanDigitsQ)));
+        const matchAcc = Boolean(cleanDigitsQ && item.accStr.includes(cleanDigitsQ));
+        const matchReceiver = Boolean(fuzzyQ && item.fuzzyReceiver.includes(fuzzyQ));
 
-    // Sorting: when searching, give highest priority to exact or close matches
-    if (rawSearch) {
-      const qDigits = cleanDigitsQ;
-      const qCore = qDigits.replace(/^(00964|964|0)+/, '');
-
-      return filtered.sort((a, b) => {
-        const getScore = (rec) => {
-          let score = 0;
-          const recFile = String(rec.fileNumber || '').trim();
-          const recPhone = toLatinDigits(String(rec.phoneNumber || '')).replace(/[^0-9]/g, '');
-          const recCore = recPhone.replace(/^(00964|964|0)+/, '');
-          const recAcc = toLatinDigits(String(rec.accountNumber || '')).trim();
-          const recName = normalizeKurdishFuzzy(rec.citizenName || '');
-
-          // Exact file match
-          if (qDigits && recFile === qDigits) score += 1000;
-          // Exact phone match (e.g. 07504941883 === 07504941883 or 7504941883 === 7504941883)
-          if (qCore && (recCore === qCore || recPhone === qDigits)) score += 950;
-          // Phone ends with query (e.g. user typed 4941883)
-          else if (qDigits.length >= 4 && (recCore.endsWith(qDigits) || recPhone.endsWith(qDigits))) score += 800;
-          // Exact account number match
-          if (qDigits && recAcc === qDigits) score += 700;
-          // Exact name match
-          if (fuzzyQ && recName === fuzzyQ) score += 600;
-          else if (fuzzyQ && recName.startsWith(fuzzyQ)) score += 400;
-
-          return score;
-        };
-
-        const scoreA = getScore(a);
-        const scoreB = getScore(b);
-
-        if (scoreB !== scoreA) {
-          return scoreB - scoreA; // Highest relevance first
+        let matchPhone = false;
+        if (hasPhoneQuery && item.phoneDigits) {
+          if (item.phoneDigits.includes(cleanDigitsQ) || (cleanDigitsQ.includes(item.phoneDigits) && item.phoneDigits.length >= 7)) {
+            matchPhone = true;
+          } else if (item.phoneCore && qCore && (item.phoneCore.includes(qCore) || (qCore.includes(item.phoneCore) && item.phoneCore.length >= 7))) {
+            matchPhone = true;
+          } else if (item.phoneNoZero && qNoZero && (item.phoneNoZero.includes(qNoZero) || (qNoZero.includes(item.phoneNoZero) && item.phoneNoZero.length >= 7))) {
+            matchPhone = true;
+          } else if (cleanDigitsQ.length >= 3 && (item.phoneDigits.endsWith(cleanDigitsQ) || item.phoneCore.endsWith(cleanDigitsQ) || item.phoneNoZero.endsWith(cleanDigitsQ) || (qCore.length >= 3 && (item.phoneCore.endsWith(qCore) || item.phoneDigits.endsWith(qCore))))) {
+            matchPhone = true;
+          }
         }
 
-        // Secondary fallback to regular sortField
-        let valA = a[sortField] || '';
-        let valB = b[sortField] || '';
-        const numA = parseInt(valA, 10);
-        const numB = parseInt(valB, 10);
-        if (!isNaN(numA) && !isNaN(numB)) {
-          return sortOrder === 'asc' ? numA - numB : numB - numA;
+        if (!matchName && !matchFile && !matchAcc && !matchPhone && !matchReceiver) {
+          continue;
         }
-        return sortOrder === 'asc' ? String(valA).localeCompare(String(valB)) : String(valB).localeCompare(String(valA));
-      });
+
+        let score = 0;
+        if (cleanDigitsQ && item.fileStr === cleanDigitsQ) score += 1000;
+        if (qCore && (item.phoneCore === qCore || item.phoneDigits === cleanDigitsQ)) score += 950;
+        else if (cleanDigitsQ.length >= 4 && (item.phoneCore.endsWith(cleanDigitsQ) || item.phoneDigits.endsWith(cleanDigitsQ))) score += 800;
+        if (cleanDigitsQ && item.accStr === cleanDigitsQ) score += 700;
+        if (fuzzyQ && item.fuzzyName === fuzzyQ) score += 600;
+        else if (fuzzyQ && item.fuzzyName.startsWith(fuzzyQ)) score += 400;
+
+        matches.push({ record, score });
+      } else {
+        matches.push({ record, score: 0 });
+      }
     }
 
-    // Default Sorting (when not searching)
-    return filtered.sort((a, b) => {
-      let valA = a[sortField] || '';
-      let valB = b[sortField] || '';
-
+    const compareByField = (a, b) => {
+      const valA = a[sortField] || '';
+      const valB = b[sortField] || '';
       const numA = parseInt(valA, 10);
       const numB = parseInt(valB, 10);
       if (!isNaN(numA) && !isNaN(numB)) {
         return sortOrder === 'asc' ? numA - numB : numB - numA;
       }
+      return sortOrder === 'asc'
+        ? String(valA).localeCompare(String(valB))
+        : String(valB).localeCompare(String(valA));
+    };
 
-      if (sortOrder === 'asc') {
-        return String(valA).localeCompare(String(valB));
-      }
-      return String(valB).localeCompare(String(valA));
-    });
-  }, [records, deferredSearchTerm, statusFilter, dataFilter, sortField, sortOrder]);
+    if (rawSearch) {
+      matches.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return compareByField(a.record, b.record);
+      });
+    } else {
+      matches.sort((a, b) => compareByField(a.record, b.record));
+    }
+
+    return matches.map(m => m.record);
+  }, [indexedRecords, deferredSearchTerm, statusFilter, dataFilter, sortField, sortOrder]);
 
   // Pagination Slice
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
@@ -926,7 +901,7 @@ export default function AdminDashboard({
       )}
 
       {/* Top Admin Header Bar (iOS Glass Hero Island) */}
-      <div className="relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 sm:p-6 rounded-[28px] ios-glass border border-white/60 dark:border-white/10 shadow-2xl backdrop-blur-2xl transition-all">
+      <div className="relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 sm:p-6 rounded-[28px] ios-glass border border-white/60 dark:border-white/10 shadow-2xl backdrop-blur-md transition-all">
         {/* Decorative ambient flare */}
         <div className="absolute -top-10 -right-10 w-72 h-36 bg-gradient-to-br from-amber-500/25 via-amber-400/10 to-transparent rounded-full blur-2xl pointer-events-none" />
         <div className="absolute -bottom-10 -left-10 w-72 h-36 bg-gradient-to-tr from-sky-500/20 via-sky-400/5 to-transparent rounded-full blur-2xl pointer-events-none" />
@@ -1382,7 +1357,7 @@ export default function AdminDashboard({
                   <button
                     onClick={() => handleExport(false)}
                     title="هەناردەکردنی سەرجەم دۆسیەکانی داتابەیس بۆ ناو فایلی ئێکسڵ"
-                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-white/80 hover:bg-white dark:bg-slate-900/80 dark:hover:bg-slate-800 text-slate-900 dark:text-white font-black text-xs sm:text-sm border border-slate-200/80 dark:border-white/10 backdrop-blur-xl transition-all shadow-xs"
+                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-white/80 hover:bg-white dark:bg-slate-900/80 dark:hover:bg-slate-800 text-slate-900 dark:text-white font-black text-xs sm:text-sm border border-slate-200/80 dark:border-white/10 backdrop-blur-md transition-all shadow-xs"
                   >
                     <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>داگرتنی ئێکسڵ ({records.length})</span>
@@ -1417,7 +1392,7 @@ export default function AdminDashboard({
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 sm:gap-3.5">
             <div
               onClick={() => { setStatusFilter('ALL'); setDataFilter('ALL'); }}
-              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-xl electric-card-hover ${statusFilter === 'ALL' && dataFilter === 'ALL' 
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${statusFilter === 'ALL' && dataFilter === 'ALL' 
                 ? 'bg-amber-500/15 dark:bg-amber-500/15 border-amber-500 shadow-lg shadow-amber-500/20 ring-2 ring-amber-500/30 scale-[1.02]' 
                 : 'ios-glass border-slate-200/80 dark:border-white/10 hover:border-amber-400 shadow-sm'
                 }`}
@@ -1433,7 +1408,7 @@ export default function AdminDashboard({
 
             <div
               onClick={() => setActiveTab('special')}
-              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-xl electric-card-hover ${activeTab === 'special' 
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${activeTab === 'special' 
                 ? 'bg-amber-500/20 border-amber-500 shadow-lg shadow-amber-500/25 ring-2 ring-amber-500/30 scale-[1.02]' 
                 : 'ios-glass border-amber-300/40 dark:border-amber-500/20 hover:border-amber-400 shadow-sm'
                 }`}
@@ -1449,7 +1424,7 @@ export default function AdminDashboard({
 
             <div
               onClick={() => setDataFilter(prev => prev === 'YELLOW_FOLDER' ? 'ALL' : 'YELLOW_FOLDER')}
-              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-xl electric-card-hover ${dataFilter === 'YELLOW_FOLDER' 
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${dataFilter === 'YELLOW_FOLDER' 
                 ? 'bg-amber-100/90 dark:bg-amber-950/70 border-amber-500 shadow-lg shadow-amber-500/25 ring-2 ring-amber-500/30 scale-[1.02]' 
                 : 'ios-glass border-amber-200 dark:border-amber-500/20 hover:border-amber-400 shadow-sm'
                 }`}
@@ -1465,7 +1440,7 @@ export default function AdminDashboard({
 
             <div
               onClick={() => setDataFilter(prev => prev === 'PAPER' ? 'ALL' : 'PAPER')}
-              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-xl electric-card-hover ${dataFilter === 'PAPER' 
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${dataFilter === 'PAPER' 
                 ? 'bg-slate-200 dark:bg-slate-800 border-slate-500 shadow-lg shadow-slate-500/25 ring-2 ring-slate-400/30 scale-[1.02]' 
                 : 'ios-glass border-slate-200 dark:border-slate-800 hover:border-slate-400 shadow-sm'
                 }`}
@@ -1481,7 +1456,7 @@ export default function AdminDashboard({
 
             <div
               onClick={() => setStatusFilter(prev => prev === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
-              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-xl electric-card-hover ${statusFilter === 'COMPLETED' 
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${statusFilter === 'COMPLETED' 
                 ? 'bg-emerald-500/15 border-emerald-500 shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-500/30 scale-[1.02]' 
                 : 'ios-glass border-emerald-200/80 dark:border-emerald-500/20 hover:border-emerald-500 shadow-sm'
                 }`}
@@ -1497,7 +1472,7 @@ export default function AdminDashboard({
 
             <div
               onClick={() => setStatusFilter(prev => prev === 'IN_PROGRESS' ? 'ALL' : 'IN_PROGRESS')}
-              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-xl electric-card-hover ${statusFilter === 'IN_PROGRESS' 
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${statusFilter === 'IN_PROGRESS' 
                 ? 'bg-amber-500/15 border-amber-500 shadow-lg shadow-amber-500/25 ring-2 ring-amber-500/30 scale-[1.02]' 
                 : 'ios-glass border-amber-200/80 dark:border-amber-500/20 hover:border-amber-500 shadow-sm'
                 }`}
@@ -1513,7 +1488,7 @@ export default function AdminDashboard({
 
             <div
               onClick={() => setStatusFilter(prev => prev === 'DELIVERED' ? 'ALL' : 'DELIVERED')}
-              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-xl electric-card-hover ${statusFilter === 'DELIVERED' 
+              className={`p-3.5 rounded-[22px] border transition-all duration-300 cursor-pointer backdrop-blur-md electric-card-hover ${statusFilter === 'DELIVERED' 
                 ? 'bg-blue-500/15 border-blue-500 shadow-lg shadow-blue-500/25 ring-2 ring-blue-500/30 scale-[1.02]' 
                 : 'ios-glass border-blue-200/80 dark:border-blue-500/20 hover:border-blue-500 shadow-sm'
                 }`}
@@ -1548,7 +1523,7 @@ export default function AdminDashboard({
                   onBlur={() => setIsSearchFocused(false)}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder="گەڕانی زیرەک: ناو (وەک ڕێبین)، ژمارەی فایل، مۆبایل، ئەژمار (ID)، یان وەرگرەوە..."
-                  className="w-full pr-11 pl-20 py-2.5 sm:py-3.5 bg-white/70 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-2xl text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:border-amber-500 backdrop-blur-xl transition-all"
+                  className="w-full pr-11 pl-20 py-2.5 sm:py-3.5 bg-white/70 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-2xl text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:border-amber-500 backdrop-blur-md transition-all"
                 />
                 <div className="absolute left-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
                   {searchTerm && (
@@ -1576,7 +1551,7 @@ export default function AdminDashboard({
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="w-full lg:w-auto px-3.5 py-2.5 sm:py-3.5 rounded-2xl bg-white/70 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-xs sm:text-sm font-bold focus:outline-none focus:border-amber-500 backdrop-blur-xl transition-all cursor-pointer"
+                  className="w-full lg:w-auto px-3.5 py-2.5 sm:py-3.5 rounded-2xl bg-white/70 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-xs sm:text-sm font-bold focus:outline-none focus:border-amber-500 backdrop-blur-md transition-all cursor-pointer"
                 >
                   <option value="ALL">📋 هەموو دۆخەکان ({records.length})</option>
                   <option value="COMPLETED">🟢 وەرگیراوەتەوە - Done ({stats.completed})</option>
@@ -1590,7 +1565,7 @@ export default function AdminDashboard({
                 <select
                   value={dataFilter}
                   onChange={(e) => setDataFilter(e.target.value)}
-                  className={`w-full lg:w-auto px-3.5 py-2.5 sm:py-3.5 rounded-2xl border font-bold text-xs sm:text-sm focus:outline-none backdrop-blur-xl transition-all cursor-pointer ${dataFilter !== 'ALL'
+                  className={`w-full lg:w-auto px-3.5 py-2.5 sm:py-3.5 rounded-2xl border font-bold text-xs sm:text-sm focus:outline-none backdrop-blur-md transition-all cursor-pointer ${dataFilter !== 'ALL'
                     ? 'bg-amber-500/20 border-amber-500 text-amber-950 dark:text-amber-300'
                     : 'bg-white/70 dark:bg-slate-950/70 border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:border-amber-500'
                     }`}
@@ -1848,7 +1823,7 @@ export default function AdminDashboard({
             {/* ── DESKTOP & TABLET VIEW: Wide Data Table (hidden on mobile) ── */}
             <div className="hidden md:block overflow-x-auto min-h-[380px]">
               <table className="w-full text-right text-xs border-collapse">
-                <thead className="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 text-amber-300 dark:text-amber-400 font-black border-b-2 border-amber-500/30 backdrop-blur-2xl text-xs sticky top-0 z-20 shadow-md">
+                <thead className="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 text-amber-300 dark:text-amber-400 font-black border-b-2 border-amber-500/30 backdrop-blur-md text-xs sticky top-0 z-20 shadow-md">
                   <tr>
                     {/* Select All Checkbox Header */}
                     <th className="p-3 text-center w-10">

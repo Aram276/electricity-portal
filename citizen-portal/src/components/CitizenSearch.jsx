@@ -29,7 +29,7 @@ import {
   LogOut,
   X
 } from 'lucide-react';
-import { formatKurdistanDateTime } from '../utils/dateUtils';
+import { formatKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import { getTranslation } from '../utils/translations';
 import RoonakiLogo from './RoonakiLogo';
 import confetti from 'canvas-confetti';
@@ -60,61 +60,10 @@ function triggerSparkleConfetti(event) {
   }
 }
 
-// Live Animated Counter (Direct bypass on mobile to eliminate 60FPS layout thrashing & typing lag)
-function AnimatedCounter({ value, duration = 800 }) {
-  const [displayCount, setDisplayCount] = useState(0);
-
-  useEffect(() => {
-    const end = typeof value === 'number' ? value : parseInt(value, 10) || 0;
-    if (end === 0) {
-      setDisplayCount(0);
-      return;
-    }
-
-    // On mobile / touch screens, directly set the count to prevent heavy 60FPS setState loops during search
-    const isMobile = typeof window !== 'undefined' && (
-      window.innerWidth < 768 || 
-      ('ontouchstart' in window) || 
-      (navigator.maxTouchPoints && navigator.maxTouchPoints > 0)
-    );
-    if (isMobile) {
-      setDisplayCount(end);
-      return;
-    }
-
-    const startTime = performance.now();
-    let animId;
-
-    const update = (now) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(elapsed / duration, 1);
-      const ease = 1 - Math.pow(1 - progress, 3);
-      setDisplayCount(Math.round(ease * end));
-
-      if (progress < 1) {
-        animId = requestAnimationFrame(update);
-      } else {
-        setDisplayCount(end);
-      }
-    };
-
-    animId = requestAnimationFrame(update);
-    return () => cancelAnimationFrame(animId);
-  }, [value, duration]);
-
-  return <span>{displayCount.toLocaleString('en-US')}</span>;
-}
-
-// Convert Arabic & Persian / Kurdish numerals (٠-٩, ۰-۹) to standard Latin digits (0-9)
-function toLatinDigits(str) {
-  if (!str && str !== 0) return '';
-  const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-  const persian = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-  let res = String(str);
-  for (let i = 0; i < 10; i++) {
-    res = res.replace(new RegExp(eastern[i], 'g'), String(i)).replace(new RegExp(persian[i], 'g'), String(i));
-  }
-  return res;
+// Instant Zero-Jank Counter (eliminates 60FPS React setState loops during search & updates)
+function AnimatedCounter({ value }) {
+  const num = typeof value === 'number' ? value : parseInt(value, 10) || 0;
+  return <span>{num.toLocaleString('en-US')}</span>;
 }
 
 // Check if phone number is missing

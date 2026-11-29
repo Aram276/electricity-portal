@@ -62,11 +62,20 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen flex flex-col font-kurdish antialiased bg-slate-50 dark:bg-[#080d1a] text-slate-900 dark:text-slate-100 transition-colors duration-300 overflow-x-hidden" dir="rtl">
-      {/* Ambient Energy Aura Orbs */}
+      {/* Ambient Energy Aura Orbs (Pure radial-gradient: identical glow at 0% GPU blur cost) */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
-        <div className="ambient-orb-1 absolute -top-40 -right-40 w-96 sm:w-[550px] h-96 sm:h-[550px] bg-gradient-to-br from-amber-500/15 via-yellow-500/10 to-transparent rounded-full blur-3xl" />
-        <div className="ambient-orb-2 absolute top-1/2 -left-40 w-96 sm:w-[600px] h-96 sm:h-[600px] bg-gradient-to-tr from-cyan-500/10 via-sky-500/5 to-transparent rounded-full blur-3xl" />
-        <div className="ambient-orb-1 absolute -bottom-40 right-1/4 w-96 sm:w-[500px] h-96 sm:h-[500px] bg-gradient-to-t from-amber-500/10 via-orange-500/5 to-transparent rounded-full blur-3xl" />
+        <div
+          className="absolute -top-40 -right-40 w-96 sm:w-[560px] h-96 sm:h-[560px] rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(245, 158, 11, 0.14) 0%, rgba(234, 179, 8, 0.06) 45%, transparent 72%)' }}
+        />
+        <div
+          className="absolute top-1/2 -left-40 w-96 sm:w-[580px] h-96 sm:h-[580px] rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(6, 182, 212, 0.1) 0%, rgba(14, 165, 233, 0.04) 45%, transparent 72%)' }}
+        />
+        <div
+          className="absolute -bottom-40 right-1/4 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(245, 158, 11, 0.09) 0%, rgba(249, 115, 22, 0.04) 45%, transparent 72%)' }}
+        />
       </div>
 
       {/* 3D Antigravity Floating Particle Field */}

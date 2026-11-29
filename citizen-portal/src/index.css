@@ -26,35 +26,35 @@
     background-color: #080d1a;
     color: #f8fafc;
     background-image: 
-      radial-gradient(at 50% 0%, rgba(245, 158, 11, 0.15) 0px, transparent 60%),
+      radial-gradient(at 50% 0%, rgba(245, 158, 11, 0.14) 0px, transparent 60%),
       radial-gradient(at 100% 0%, rgba(14, 165, 233, 0.08) 0px, transparent 50%),
       radial-gradient(at 0% 100%, rgba(245, 158, 11, 0.06) 0px, transparent 50%);
-    background-attachment: fixed;
   }
 
   body:not(.dark-mode) {
     background-image: 
-      radial-gradient(at 50% 0%, rgba(245, 158, 11, 0.12) 0px, transparent 65%),
+      radial-gradient(at 50% 0%, rgba(245, 158, 11, 0.11) 0px, transparent 65%),
       radial-gradient(at 100% 0%, rgba(14, 165, 233, 0.05) 0px, transparent 50%);
-    background-attachment: fixed;
   }
 }
 
-/* Roonaki Light & Dark Aesthetic Classes */
+/* Roonaki Light & Dark Aesthetic Classes (GPU-Optimized) */
 .dark .roonaki-card {
-  background: linear-gradient(180deg, rgba(17, 24, 39, 0.85) 0%, rgba(11, 15, 25, 0.95) 100%);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(245, 158, 11, 0.2);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5), 0 0 35px -10px rgba(245, 158, 11, 0.12);
+  background: linear-gradient(180deg, rgba(17, 24, 39, 0.92) 0%, rgba(11, 15, 25, 0.96) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.5), 0 0 26px -10px rgba(245, 158, 11, 0.1);
+  contain: layout style;
 }
 
 .roonaki-card {
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid rgba(245, 158, 11, 0.3);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.08), 0 0 30px -10px rgba(245, 158, 11, 0.15);
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.08), 0 0 22px -10px rgba(245, 158, 11, 0.12);
+  contain: layout style;
 }
 
 .dark .roonaki-glow-box {
@@ -106,30 +106,18 @@
    ⚡ Ambient Light Aura, Cyber Glow & Cascade Animations
    ═════════════════════════════════════════════════════════════════ */
 
-@keyframes orbFloat1 {
-  0%, 100% {
-    transform: translate(0px, 0px) scale(1);
-  }
-  50% {
-    transform: translate(50px, 35px) scale(1.15);
-  }
-}
-
-@keyframes orbFloat2 {
-  0%, 100% {
-    transform: translate(0px, 0px) scale(1);
-  }
-  50% {
-    transform: translate(-45px, -30px) scale(1.18);
-  }
-}
-
-.ambient-orb-1 {
-  animation: orbFloat1 18s ease-in-out infinite;
-}
-
+/* Static ambient orbs (zero-GPU radial-gradient, no infinite blur animations) */
+.ambient-orb-1,
 .ambient-orb-2 {
-  animation: orbFloat2 22s ease-in-out infinite;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .cyber-glow-active {
