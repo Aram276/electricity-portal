@@ -3,30 +3,42 @@ import {
   doc,
   getDoc,
   setDoc,
-  onSnapshot
+  onSnapshot,
+  runTransaction
 } from 'firebase/firestore';
-import { INITIAL_RECORDS } from '../data/initialData';
 import {
   getStoredRecords,
   saveRecords,
   deduplicateRecords,
   getStoredTrash,
   saveTrash,
-  getStoredSpecialRecords,
-  saveSpecialRecords,
-  isValidRealFile
+  isValidRealFile,
+  getCanonicalRecordKey,
+  loadInitialRecordsFallback
 } from './storage';
-import { getKurdistanDateTime, getKurdistanDate, getLocalTimestamp, toLatinDigits } from './dateUtils';
+import { getKurdistanDateTime, getLocalTimestamp, toLatinDigits } from './dateUtils';
+import { sanitizeStaffForCloud } from './authCrypto';
 
 export { getLocalTimestamp };
 
 const CHUNK_SIZE = 350;
+const MAX_TOMBSTONES = 2000;
+const MAX_TRASH_ITEMS = 500;
+const MAX_LOG_ITEMS = 500;
+
 const DOC_REF = doc(db, 'portal_data', 'electricity_records');
 const META_DOC_REF = doc(db, 'portal_data', 'electricity_records_meta');
 const getChunkDocRef = (index) => doc(db, 'portal_data', `electricity_records_chunk_${index}`);
 const SPECIAL_DOC_REF = doc(db, 'portal_data', 'electricity_special_records');
 const TRASH_DOC_REF = doc(db, 'portal_data', 'electricity_trash');
+const TOMBSTONES_DOC_REF = doc(db, 'portal_data', 'electricity_tombstones');
 const FOOTER_DOC_REF = doc(db, 'portal_data', 'footer_settings');
+const LOGS_DOC_REF = doc(db, 'portal_data', 'activity_logs');
+const STAFF_DOC_REF = doc(db, 'portal_data', 'staff_accounts');
+const WA_DOC_REF = doc(db, 'portal_data', 'whatsapp_template');
+const BACKUP_DOC_REF = doc(db, 'portal_data', 'electricity_records_backup');
+const BACKUP_META_REF = doc(db, 'portal_data', 'electricity_records_backup_meta');
+const getBackupChunkRef = (index) => doc(db, 'portal_data', `electricity_records_backup_chunk_${index}`);
 
 const DEFAULT_FOOTER = {
   description: 'پڕۆژەی نیشتمانیی ڕووناکی؛ پڕۆژەی حکومەتی هەرێمی کوردستان و وەزارەتی کارەبا بۆ دابینکردنی کارەبای ٢٤ کاتژمێری و مۆدێرنکردنی خزمەتگوزارییەکانی هاووڵاتیان.',
@@ -40,9 +52,34 @@ const DEFAULT_FOOTER = {
   bottomNote: 'سیستەمی ئەلیکترۆنی پشکنین و بەڕێوەبردنی دۆسیەکانی هاوبەشان'
 };
 
+// Precomputed SHA-256 hashes (no plaintext PINs in frontend bundle)
+export const DEFAULT_STAFF = [
+  {
+    id: 'staff-1',
+    username: 'aram',
+    name: 'ئارام',
+    role: 'ADMIN',
+    pinHash: 'sha256:42a79f90011046e5aa329be9974c2d7b9e9a0051677b3a3a11a83053b3c82a83',
+    title: 'بەڕێوەبەری سەرەکی'
+  },
+  {
+    id: 'staff-2',
+    username: 'raad',
+    name: 'ڕەعد',
+    role: 'ADMIN',
+    pinHash: 'sha256:eb4f25ab1359bf1d983c0c9408ed9191394e1e608f09615f2eccdee7043348cd',
+    title: 'بەڕێوەبەری سەرەکی'
+  }
+];
+
 let latestCloudRegular = [];
 let latestCloudSpecial = [];
-let isLocalSaving = false;
+let latestCloudTombstones = {}; // key -> deletedTimestampMs
+let hasLoadedCloudRegular = false;
+let activeSavesCount = 0;
+
+const PERM_DELETED_STORAGE_KEY = 'electricity_portal_permanently_deleted_keys_v2';
+const PENDING_OFFLINE_KEY = 'electricity_portal_pending_offline_keys_v1';
 
 /**
  * Compact/Sanitize a record to dramatically reduce JSON size before storing in Firestore.
@@ -59,68 +96,184 @@ function sanitizeRecordForCloud(record) {
   return clean;
 }
 
-const PERM_DELETED_STORAGE_KEY = 'electricity_portal_permanently_deleted_keys_v1';
+function getRecordTimestamp(r) {
+  if (!r) return 0;
+  if (typeof r.updatedAt === 'number' && !isNaN(r.updatedAt)) return r.updatedAt;
+  if (r.updatedAt) {
+    const t = Date.parse(r.updatedAt);
+    if (!isNaN(t) && t > 0) return t;
+  }
+  return 0;
+}
 
-export function getPermanentlyDeletedKeys() {
+/**
+ * Collect all canonical keys identifying a record for tombstones.
+ */
+export function buildRecordKeys(r) {
+  const keys = [];
+  if (!r) return keys;
+  const isSpecial = Boolean(r.isSpecial);
+  const prefix = isSpecial ? 'sp_' : 'reg_';
+  const idStr = String(r.id || '').trim();
+  if (idStr) {
+    keys.push(prefix + 'id_' + idStr);
+    keys.push('id_' + idStr);
+  }
+  const fStr = toLatinDigits(String(r.fileNumber || '')).trim();
+  if (fStr && isValidRealFile(fStr)) {
+    keys.push(prefix + 'file_' + fStr);
+  }
+  return keys;
+}
+
+// ── Pending Offline Ops Tracking (prevents resurrecting remotely deleted files) ──
+function getPendingOfflineKeys() {
   try {
-    const raw = localStorage.getItem(PERM_DELETED_STORAGE_KEY);
+    const raw = localStorage.getItem(PENDING_OFFLINE_KEY);
     return raw ? new Set(JSON.parse(raw)) : new Set();
   } catch (e) {
     return new Set();
   }
 }
 
-export function addPermanentlyDeletedRecords(records) {
+function savePendingOfflineKeys(set) {
   try {
-    const set = getPermanentlyDeletedKeys();
-    const list = Array.isArray(records) ? records : [records];
-    list.forEach(r => {
-      if (!r) return;
-      const isSpecial = Boolean(r.isSpecial);
-      const prefix = isSpecial ? 'sp_' : 'reg_';
-      const idStr = String(r.id || '').trim();
-      if (idStr) {
-        set.add(prefix + 'id_' + idStr);
-        set.add('reg_id_' + idStr);
-        set.add('sp_id_' + idStr);
-        set.add('id_' + idStr);
-      }
-    });
-    localStorage.setItem(PERM_DELETED_STORAGE_KEY, JSON.stringify(Array.from(set)));
+    localStorage.setItem(PENDING_OFFLINE_KEY, JSON.stringify(Array.from(set)));
   } catch (e) {}
 }
 
-/**
- * Remove record tombstones from permanently deleted keys and trash when a record is created or saved.
- */
-export function unmarkAsDeleted(fileNumber, id, isSpecial = false) {
+// ── Cloud + Local Tombstone Management ──
+function getLocalTombstoneMap() {
   try {
-    const fStr = String(fileNumber || '').trim();
-    const idStr = String(id || '').trim();
-    const set = getPermanentlyDeletedKeys();
-    let changed = false;
-    if (fStr && isValidRealFile(fStr)) {
-      if (set.delete('sp_file_' + fStr)) changed = true;
-      if (set.delete('reg_file_' + fStr)) changed = true;
-      if (set.delete('file_' + fStr)) changed = true;
-    }
-    if (idStr) {
-      if (set.delete('sp_id_' + idStr)) changed = true;
-      if (set.delete('reg_id_' + idStr)) changed = true;
-      if (set.delete('id_' + idStr)) changed = true;
-    }
-    if (changed) {
-      localStorage.setItem(PERM_DELETED_STORAGE_KEY, JSON.stringify(Array.from(set)));
-    }
-  } catch (e) {}
+    const raw = localStorage.getItem(PERM_DELETED_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
 
+function saveLocalTombstoneMap(map) {
   try {
-    const fStr = String(fileNumber || '').trim();
+    const pruned = pruneTombstones(map);
+    localStorage.setItem(PERM_DELETED_STORAGE_KEY, JSON.stringify(pruned));
+  } catch (e) {}
+}
+
+function pruneTombstones(map) {
+  const entries = Object.entries(map || {}).filter(([, ts]) => typeof ts === 'number' && ts > 0);
+  if (entries.length <= MAX_TOMBSTONES) {
+    return Object.fromEntries(entries);
+  }
+  entries.sort((a, b) => b[1] - a[1]);
+  return Object.fromEntries(entries.slice(0, MAX_TOMBSTONES));
+}
+
+function getMergedTombstoneMap() {
+  const merged = { ...getLocalTombstoneMap() };
+  for (const [k, ts] of Object.entries(latestCloudTombstones || {})) {
+    if (typeof ts === 'number' && (!merged[k] || ts > merged[k])) {
+      merged[k] = ts;
+    }
+  }
+  return merged;
+}
+
+export function getPermanentlyDeletedKeys() {
+  return new Set(Object.keys(getMergedTombstoneMap()));
+}
+
+export async function addPermanentlyDeletedRecords(records) {
+  const now = Date.now();
+  const list = Array.isArray(records) ? records : [records];
+  const localMap = getLocalTombstoneMap();
+  const addedKeys = [];
+
+  list.forEach(r => {
+    buildRecordKeys(r).forEach(k => {
+      localMap[k] = now;
+      latestCloudTombstones[k] = now;
+      addedKeys.push(k);
+    });
+  });
+
+  if (addedKeys.length === 0) return;
+  saveLocalTombstoneMap(localMap);
+
+  // Sync tombstones to Firestore so ALL laptops immediately drop these deleted records
+  try {
+    let cloudMap = {};
+    const snap = await getDoc(TOMBSTONES_DOC_REF);
+    if (snap.exists() && snap.data()?.keys) {
+      cloudMap = { ...snap.data().keys };
+    }
+    addedKeys.forEach(k => {
+      cloudMap[k] = now;
+    });
+    const pruned = pruneTombstones(cloudMap);
+    latestCloudTombstones = pruned;
+    saveLocalTombstoneMap(pruned);
+    await setDoc(TOMBSTONES_DOC_REF, {
+      keys: pruned,
+      lastUpdated: new Date().toISOString()
+    });
+  } catch (e) {
+    console.warn('Could not sync tombstones to cloud:', e);
+  }
+}
+
+/**
+ * Remove record tombstones from local + cloud tombstones and trash when a record is created, saved, or restored.
+ */
+export async function unmarkAsDeleted(fileNumber, id, isSpecial = false) {
+  const keysToRemove = buildRecordKeys({ fileNumber, id, isSpecial });
+  if (keysToRemove.length === 0) return;
+
+  const localMap = getLocalTombstoneMap();
+  let changed = false;
+  keysToRemove.forEach(k => {
+    if (k in localMap) {
+      delete localMap[k];
+      changed = true;
+    }
+    if (k in latestCloudTombstones) {
+      delete latestCloudTombstones[k];
+      changed = true;
+    }
+  });
+
+  if (changed) {
+    saveLocalTombstoneMap(localMap);
+    try {
+      const snap = await getDoc(TOMBSTONES_DOC_REF);
+      if (snap.exists() && snap.data()?.keys) {
+        const cloudMap = { ...snap.data().keys };
+        let cloudChanged = false;
+        keysToRemove.forEach(k => {
+          if (k in cloudMap) {
+            delete cloudMap[k];
+            cloudChanged = true;
+          }
+        });
+        if (cloudChanged) {
+          latestCloudTombstones = cloudMap;
+          await setDoc(TOMBSTONES_DOC_REF, {
+            keys: cloudMap,
+            lastUpdated: new Date().toISOString()
+          });
+        }
+      }
+    } catch (e) {}
+  }
+
+  // Also remove from local/cloud trash if present
+  try {
+    const fStr = toLatinDigits(String(fileNumber || '')).trim();
     const idStr = String(id || '').trim();
     const trash = getStoredTrash();
     const updatedTrash = trash.filter(t => {
       if (idStr && String(t.id || '').trim() === idStr) return false;
-      if (fStr && isValidRealFile(fStr) && String(t.fileNumber || '').trim() === fStr && Boolean(t.isSpecial) === Boolean(isSpecial)) return false;
+      if (fStr && isValidRealFile(fStr) && toLatinDigits(String(t.fileNumber || '')).trim() === fStr && Boolean(t.isSpecial) === Boolean(isSpecial)) return false;
       return true;
     });
     if (updatedTrash.length !== trash.length) {
@@ -130,153 +283,134 @@ export function unmarkAsDeleted(fileNumber, id, isSpecial = false) {
   } catch (e) {}
 }
 
-export function getAllDeletedKeySet() {
-  const set = getPermanentlyDeletedKeys();
-  const trash = getStoredTrash();
-  (trash || []).forEach(t => {
-    if (!t) return;
-    const isSpecial = Boolean(t.isSpecial);
-    const prefix = isSpecial ? 'sp_' : 'reg_';
-    const idStr = String(t.id || '').trim();
-    if (idStr) {
-      set.add(prefix + 'id_' + idStr);
-      set.add('reg_id_' + idStr);
-      set.add('sp_id_' + idStr);
-      set.add('id_' + idStr);
-    }
-    const fileStr = String(t.fileNumber || '').trim();
-    if (fileStr && isValidRealFile(fileStr)) {
-      const latin = toLatinDigits(fileStr).trim();
-      set.add(prefix + 'file_' + latin);
-      set.add('reg_file_' + latin);
-      set.add('sp_file_' + latin);
-      set.add('file_' + latin);
-    }
-  });
-  return set;
-}
+function isRecordTombstoned(r, tombstoneMap, trashKeySet) {
+  if (!r || r.isDeleted === true) return true;
+  const recTs = getRecordTimestamp(r);
+  const keys = buildRecordKeys(r);
 
-export function isRecordInDeletedSet(r, deletedSet) {
-  if (!r) return true;
-  if (r.isDeleted === true) return true;
-  const idStr = String(r.id || '').trim();
-  if (idStr && deletedSet && (deletedSet.has('id_' + idStr) || deletedSet.has('reg_id_' + idStr) || deletedSet.has('sp_id_' + idStr))) {
-    return true;
-  }
-  const fileStr = String(r.fileNumber || '').trim();
-  if (fileStr && isValidRealFile(fileStr) && deletedSet) {
-    const latin = toLatinDigits(fileStr).trim();
-    if (deletedSet.has('file_' + latin) || deletedSet.has('reg_file_' + latin) || deletedSet.has('sp_file_' + latin)) {
+  for (const k of keys) {
+    if (trashKeySet && trashKeySet.has(k)) {
+      return true;
+    }
+    const deletedTs = tombstoneMap ? tombstoneMap[k] : 0;
+    if (deletedTs && deletedTs >= recTs) {
       return true;
     }
   }
   return false;
 }
 
-/**
- * Cleanly combines cloud documents (regular + dedicated specials) and local safety cache.
- * Uses Last-Write-Wins (LWW) timestamp reconciliation to guarantee no local edits are ever overwritten.
- * Strictly guarantees that any deleted/trash records are never resurrected.
- */
-export function combineCloudAndLocal(cloudRegular, cloudSpecial, localFallback) {
-  const map = new Map();
-
-  // Self-heal: unmark any active record that exists in cloud from local tombstones
-  try {
-    const permDeletedSet = getPermanentlyDeletedKeys();
-    let permChanged = false;
-    const allCloud = [...(cloudRegular || []), ...(cloudSpecial || [])];
-    allCloud.forEach(r => {
-      if (!r) return;
-      const f = String(r.fileNumber || '').trim();
-      const id = String(r.id || '').trim();
-      if (f && isValidRealFile(f)) {
-        if (permDeletedSet.delete('sp_file_' + f)) permChanged = true;
-        if (permDeletedSet.delete('reg_file_' + f)) permChanged = true;
-        if (permDeletedSet.delete('file_' + f)) permChanged = true;
-      }
-      if (id) {
-        if (permDeletedSet.delete('sp_id_' + id)) permChanged = true;
-        if (permDeletedSet.delete('reg_id_' + id)) permChanged = true;
-        if (permDeletedSet.delete('id_' + id)) permChanged = true;
-      }
-    });
-    if (permChanged) {
-      localStorage.setItem(PERM_DELETED_STORAGE_KEY, JSON.stringify(Array.from(permDeletedSet)));
-    }
-  } catch (e) {}
-
-  const getRecordKey = (r) => {
-    if (!r) return null;
-    const isSpecial = Boolean(r.isSpecial);
-    const prefix = isSpecial ? 'sp_' : 'reg_';
-    const fileStr = String(r.fileNumber || '').trim();
-    if (isValidRealFile(fileStr)) return prefix + 'file_' + toLatinDigits(fileStr).trim();
-    const idStr = String(r.id || '').trim();
-    if (idStr) return prefix + 'id_' + idStr;
-    return null;
-  };
-
-  const getRecordTimestamp = (r) => {
-    if (!r) return 0;
-    if (r.updatedAt) {
-      const t = typeof r.updatedAt === 'number' ? r.updatedAt : Date.parse(r.updatedAt);
-      if (!isNaN(t) && t > 0) return t;
-    }
-    return 0;
-  };
-
-  const deletedSet = getAllDeletedKeySet();
-
-  // 1. Add all cloud regular records (authoritative active records)
-  (cloudRegular || []).forEach(r => {
-    if (!r || r.isDeleted || isRecordInDeletedSet(r, deletedSet)) return;
-    const key = getRecordKey(r);
-    if (key) map.set(key, { ...r, isSpecial: Boolean(r.isSpecial) });
+function getTrashKeySet(trashList) {
+  const set = new Set();
+  (trashList || []).forEach(t => {
+    buildRecordKeys(t).forEach(k => set.add(k));
   });
-
-  // 2. Add all cloud special records (authoritative active records)
-  (cloudSpecial || []).forEach(r => {
-    if (!r || r.isDeleted || isRecordInDeletedSet(r, deletedSet)) return;
-    const key = getRecordKey({ ...r, isSpecial: true });
-    if (key) map.set(key, { ...r, isSpecial: true });
-  });
-
-  // 3. Reconcile with local records:
-  // Add any offline-created records that do NOT exist in cloud yet
-  // Cloud records are authoritative; local storage never overwrites delivered status
-  (localFallback || []).forEach(localRec => {
-    if (!localRec || localRec.isDeleted || isRecordInDeletedSet(localRec, deletedSet)) return;
-    const key = getRecordKey(localRec);
-    if (!key) return;
-
-    if (!map.has(key)) {
-      // Local record created offline or not in cloud yet -> preserve it!
-      map.set(key, localRec);
-    } else {
-      const cloudRec = map.get(key);
-      const cloudTs = getRecordTimestamp(cloudRec);
-      const localTs = getRecordTimestamp(localRec);
-      // Never downgrade a DELIVERED record from cloud back to IN_PROGRESS via stale local cache
-      if (localTs > cloudTs && cloudRec.status !== 'DELIVERED') {
-        const merged = { ...cloudRec, ...localRec };
-        map.set(key, merged);
-      }
-    }
-  });
-
-  const finalRecords = deduplicateRecords(Array.from(map.values())).filter(r => r && !r.isDeleted);
-  return finalRecords;
+  return set;
 }
 
 /**
- * Listen to real-time changes for records from Firestore Cloud (both regular and special).
- * Uses automatic chunk reassembly so that datasets of any size load seamlessly without hitting Firestore limits.
+ * Cleanly combines cloud documents (regular + dedicated specials) with ONLY truly pending offline local edits.
+ * Cloud is the Single Source of Truth: remotely deleted records are NEVER resurrected from stale localStorage!
+ */
+export function combineCloudAndLocal(cloudRegular, cloudSpecial, localFallback, options = {}) {
+  const { cloudAuthoritative = hasLoadedCloudRegular } = options;
+  const map = new Map();
+  const tombstoneMap = getMergedTombstoneMap();
+  const trashKeySet = getTrashKeySet(getStoredTrash());
+  const pendingOffline = getPendingOfflineKeys();
+
+  // 1. Add all cloud regular records
+  (cloudRegular || []).forEach(r => {
+    if (!r || isRecordTombstoned(r, tombstoneMap, trashKeySet)) return;
+    const key = getCanonicalRecordKey(r);
+    if (key) map.set(key, { ...r, isSpecial: Boolean(r.isSpecial) });
+  });
+
+  // 2. Add all cloud special records
+  (cloudSpecial || []).forEach(r => {
+    const sp = r ? { ...r, isSpecial: true } : null;
+    if (!sp || isRecordTombstoned(sp, tombstoneMap, trashKeySet)) return;
+    const key = getCanonicalRecordKey(sp);
+    if (key) map.set(key, sp);
+  });
+
+  // 3. Reconcile with local records ONLY if offline/pending (never resurrect remotely deleted files!)
+  (localFallback || []).forEach(localRec => {
+    if (!localRec || isRecordTombstoned(localRec, tombstoneMap, trashKeySet)) return;
+    const key = getCanonicalRecordKey(localRec);
+    if (!key) return;
+
+    const isPendingLocal = pendingOffline.has(key);
+
+    if (!map.has(key)) {
+      // Keep local record ONLY if cloud hasn't loaded yet OR it was explicitly created offline
+      if (!cloudAuthoritative || isPendingLocal) {
+        map.set(key, localRec);
+      }
+    } else if (isPendingLocal) {
+      const cloudRec = map.get(key);
+      if (getRecordTimestamp(localRec) > getRecordTimestamp(cloudRec)) {
+        map.set(key, { ...cloudRec, ...localRec });
+      }
+    }
+  });
+
+  return deduplicateRecords(Array.from(map.values())).filter(r => r && !r.isDeleted);
+}
+
+/**
+ * Fetch fresh authoritative state directly from Firestore before writing (eliminates multi-laptop overwrite races).
+ */
+async function fetchFreshCloudState() {
+  let regulars = [];
+  let specials = [];
+  let prevTotalChunks = 0;
+  let tombstones = {};
+
+  const [metaSnap, specialSnap, tombSnap] = await Promise.all([
+    getDoc(META_DOC_REF),
+    getDoc(SPECIAL_DOC_REF),
+    getDoc(TOMBSTONES_DOC_REF)
+  ]);
+
+  if (tombSnap.exists() && tombSnap.data()?.keys) {
+    tombstones = { ...tombSnap.data().keys };
+  }
+
+  if (specialSnap.exists() && Array.isArray(specialSnap.data()?.records)) {
+    specials = specialSnap.data().records.map(r => ({ ...r, isSpecial: true }));
+  }
+
+  if (metaSnap.exists()) {
+    prevTotalChunks = Number(metaSnap.data()?.totalChunks) || 0;
+    if (prevTotalChunks > 0) {
+      const chunkSnaps = await Promise.all(
+        Array.from({ length: prevTotalChunks }, (_, idx) => getDoc(getChunkDocRef(idx)))
+      );
+      chunkSnaps.forEach(cs => {
+        if (cs.exists() && Array.isArray(cs.data()?.records)) {
+          regulars.push(...cs.data().records);
+        }
+      });
+    }
+  } else {
+    const legacySnap = await getDoc(DOC_REF);
+    if (legacySnap.exists() && Array.isArray(legacySnap.data()?.records)) {
+      regulars = legacySnap.data().records;
+    }
+  }
+
+  return { regulars, specials, prevTotalChunks, tombstones };
+}
+
+/**
+ * Listen to real-time changes for records, specials, and tombstones from Firestore Cloud.
  */
 export function subscribeToCloudRecords(onUpdateCallback) {
-  let unsubMeta = () => { };
+  let unsubMeta = () => {};
   let unsubChunks = [];
-  let unsubSpecial = () => { };
+  let unsubSpecial = () => {};
+  let unsubTombstones = () => {};
   let unsubLegacy = null;
 
   const chunkMap = new Map();
@@ -284,14 +418,15 @@ export function subscribeToCloudRecords(onUpdateCallback) {
   let reassembleTimeout = null;
 
   const notifyMerged = () => {
+    // Do not let mid-flight chunk snapshots overwrite optimistic local state while a local save is writing
+    if (activeSavesCount > 0) return;
+
     const localRecords = getStoredRecords();
     try {
-      const cleaned = combineCloudAndLocal(latestCloudRegular, latestCloudSpecial, localRecords);
-
-      // Save to local storage cache
+      const cleaned = combineCloudAndLocal(latestCloudRegular, latestCloudSpecial, localRecords, {
+        cloudAuthoritative: hasLoadedCloudRegular
+      });
       saveRecords(cleaned);
-
-      // Notify React components
       onUpdateCallback(cleaned);
     } catch (err) {
       console.error('Failed to combine cloud and local records:', err);
@@ -299,7 +434,6 @@ export function subscribeToCloudRecords(onUpdateCallback) {
   };
 
   const rebuildChunksAndNotify = () => {
-    // CRITICAL: If expectedTotalChunks > 0, wait until ALL chunks have been loaded!
     if (expectedTotalChunks > 0 && chunkMap.size < expectedTotalChunks) {
       return;
     }
@@ -314,19 +448,28 @@ export function subscribeToCloudRecords(onUpdateCallback) {
           allRegulars.push(...arr);
         }
       }
-      if (allRegulars.length > 0) {
-        latestCloudRegular = allRegulars;
-        notifyMerged();
-      }
+      hasLoadedCloudRegular = true;
+      latestCloudRegular = allRegulars;
+      notifyMerged();
     }, 40);
   };
 
   try {
+    // 0. Subscribe to cloud tombstones so deletions on Laptop A immediately remove records on Laptop B
+    unsubTombstones = onSnapshot(TOMBSTONES_DOC_REF, (tSnap) => {
+      if (tSnap.metadata?.hasPendingWrites) return;
+      if (tSnap.exists() && tSnap.data()?.keys) {
+        latestCloudTombstones = { ...tSnap.data().keys };
+        saveLocalTombstoneMap(getMergedTombstoneMap());
+        if (hasLoadedCloudRegular) notifyMerged();
+      }
+    }, (err) => {
+      console.warn('Tombstones subscription note:', err);
+    });
+
     // 1. Subscribe to Meta Document to know how many chunks exist
     unsubMeta = onSnapshot(META_DOC_REF, (metaSnap) => {
-      if (metaSnap.metadata && metaSnap.metadata.hasPendingWrites) {
-        return;
-      }
+      if (metaSnap.metadata?.hasPendingWrites) return;
 
       if (metaSnap.exists()) {
         const meta = metaSnap.data();
@@ -338,16 +481,15 @@ export function subscribeToCloudRecords(onUpdateCallback) {
             unsubLegacy();
             unsubLegacy = null;
           }
-          // Only re-bind chunk listeners if chunk count changed
           if (unsubChunks.length !== totalChunks) {
-            unsubChunks.forEach(fn => { try { fn(); } catch(e) {} });
+            unsubChunks.forEach(fn => { try { fn(); } catch (e) {} });
             unsubChunks = [];
             chunkMap.clear();
 
             for (let i = 0; i < totalChunks; i++) {
               const chunkIdx = i;
               const u = onSnapshot(getChunkDocRef(chunkIdx), (chunkSnap) => {
-                if (chunkSnap.metadata && chunkSnap.metadata.hasPendingWrites) return;
+                if (chunkSnap.metadata?.hasPendingWrites) return;
                 if (chunkSnap.exists()) {
                   const cData = chunkSnap.data();
                   chunkMap.set(chunkIdx, Array.isArray(cData.records) ? cData.records : []);
@@ -362,40 +504,48 @@ export function subscribeToCloudRecords(onUpdateCallback) {
             }
           }
           return;
+        } else {
+          // Database intentionally has 0 regular chunks
+          hasLoadedCloudRegular = true;
+          latestCloudRegular = [];
+          notifyMerged();
+          return;
         }
       }
 
-      // If META does not exist yet or has 0 chunks, fall back to legacy single DOC_REF
+      // Fallback to legacy single DOC_REF if META does not exist
       if (!unsubLegacy) {
-        unsubLegacy = onSnapshot(DOC_REF, (snapshot) => {
-          if (snapshot.metadata && snapshot.metadata.hasPendingWrites) {
-            return;
-          }
+        unsubLegacy = onSnapshot(DOC_REF, async (snapshot) => {
+          if (snapshot.metadata?.hasPendingWrites) return;
           if (snapshot.exists()) {
             const data = snapshot.data();
-            if (data && Array.isArray(data.records) && data.records.length > 0) {
+            if (data && Array.isArray(data.records)) {
+              hasLoadedCloudRegular = true;
               latestCloudRegular = data.records;
               notifyMerged();
               return;
             }
           }
-
           const current = getStoredRecords();
-          onUpdateCallback(current);
-        }, (error) => {
-          console.warn('Firestore fallback subscription error, using local storage:', error);
-          onUpdateCallback(getStoredRecords());
+          if (current.length > 0) {
+            onUpdateCallback(current);
+          } else {
+            const fallback = await loadInitialRecordsFallback();
+            if (fallback.length > 0) onUpdateCallback(fallback);
+          }
+        }, async (error) => {
+          console.warn('Firestore fallback subscription error, using local cache:', error);
+          const current = getStoredRecords();
+          onUpdateCallback(current.length > 0 ? current : await loadInitialRecordsFallback());
         });
       }
     }, (error) => {
-      console.warn('Meta subscription error, using legacy doc:', error);
+      console.warn('Meta subscription error:', error);
     });
 
     // 2. Subscribe to dedicated special records document
     unsubSpecial = onSnapshot(SPECIAL_DOC_REF, (snapshot) => {
-      if (snapshot.metadata && snapshot.metadata.hasPendingWrites) {
-        return;
-      }
+      if (snapshot.metadata?.hasPendingWrites) return;
       if (snapshot.exists()) {
         const data = snapshot.data();
         if (data && Array.isArray(data.records)) {
@@ -408,153 +558,212 @@ export function subscribeToCloudRecords(onUpdateCallback) {
     });
 
     return () => {
+      if (reassembleTimeout) clearTimeout(reassembleTimeout);
       if (typeof unsubMeta === 'function') unsubMeta();
-      unsubChunks.forEach(fn => { try { fn(); } catch(e) {} });
+      unsubChunks.forEach(fn => { try { fn(); } catch (e) {} });
       if (typeof unsubSpecial === 'function') unsubSpecial();
+      if (typeof unsubTombstones === 'function') unsubTombstones();
       if (typeof unsubLegacy === 'function') unsubLegacy();
     };
   } catch (err) {
     console.error('Failed to subscribe to cloud records:', err);
     onUpdateCallback(getStoredRecords());
-    return () => { };
+    return () => {};
   }
 }
 
 /**
- * Save updated records to Firestore Cloud so all connected users see the update.
- * Automatically chunks regular records (350 per document) to completely eliminate
- * Firestore's 1MB document limit and ensure 100% reliable cloud sync across mobile and desktop.
+ * Save updated records to Firestore Cloud safely across multiple laptops.
+ * Performs a fresh-cloud-read + timestamp/tombstone merge before writing chunks so two staff
+ * editing different records on different laptops NEVER overwrite each other's changes!
  */
-export async function saveRecordsToCloud(records) {
+export async function saveRecordsToCloud(records, options = {}) {
+  const {
+    isFullReplace = false,
+    touchedKeys = null,
+    deletedKeys = null,
+    unmarkKeys = null
+  } = options || {};
+
+  activeSavesCount++;
+  const now = Date.now();
+  const touchedSet = new Set(touchedKeys ? Array.from(touchedKeys) : []);
+  const deletedSet = new Set(deletedKeys ? Array.from(deletedKeys) : []);
+  const unmarkSet = new Set(unmarkKeys ? Array.from(unmarkKeys) : []);
+
+  const localCleaned = deduplicateRecords(records)
+    .filter(r => r && !r.isDeleted)
+    .map(r => r.updatedAt ? r : { ...r, updatedAt: now });
+
+  // Optimistically persist locally for instant UI responsiveness
+  saveRecords(localCleaned);
   try {
-    isLocalSaving = true;
-    const now = Date.now();
-    const cleaned = deduplicateRecords(records)
-      .filter(r => r && !r.isDeleted)
-      .map(r => r.updatedAt ? r : { ...r, updatedAt: now });
-    const safeSpecials = cleaned.filter(r => r && r.isSpecial === true);
-    const safeRegulars = cleaned.filter(r => !r.isSpecial);
+    window.dispatchEvent(new CustomEvent('electricity_records_updated', { detail: localCleaned }));
+  } catch (e) {}
 
-    // Unmark all active records from permanently deleted tombstones so they are never filtered out
+  try {
+    // 1. Fetch latest live cloud state BEFORE writing to prevent multi-laptop race overwrites
+    let prevTotalChunks = 0;
+    let finalToWrite = localCleaned;
+    let mergedTombstones = getMergedTombstoneMap();
+
     try {
-      const permDeletedSet = getPermanentlyDeletedKeys();
-      let permChanged = false;
-      cleaned.forEach(r => {
-        const f = String(r.fileNumber || '').trim();
-        const id = String(r.id || '').trim();
-        if (f && isValidRealFile(f)) {
-          if (permDeletedSet.delete('sp_file_' + f)) permChanged = true;
-          if (permDeletedSet.delete('reg_file_' + f)) permChanged = true;
-          if (permDeletedSet.delete('file_' + f)) permChanged = true;
+      const fresh = await fetchFreshCloudState();
+      prevTotalChunks = fresh.prevTotalChunks;
+
+      // Merge cloud tombstones
+      for (const [k, ts] of Object.entries(fresh.tombstones || {})) {
+        if (!mergedTombstones[k] || ts > mergedTombstones[k]) {
+          mergedTombstones[k] = ts;
         }
-        if (id) {
-          if (permDeletedSet.delete('sp_id_' + id)) permChanged = true;
-          if (permDeletedSet.delete('reg_id_' + id)) permChanged = true;
-          if (permDeletedSet.delete('id_' + id)) permChanged = true;
-        }
-      });
-      if (permChanged) {
-        localStorage.setItem(PERM_DELETED_STORAGE_KEY, JSON.stringify(Array.from(permDeletedSet)));
       }
-    } catch (e) {}
+      // Apply explicit deletes & unmarks from this operation
+      deletedSet.forEach(k => { mergedTombstones[k] = now; });
+      unmarkSet.forEach(k => { delete mergedTombstones[k]; });
+      latestCloudTombstones = pruneTombstones(mergedTombstones);
+      saveLocalTombstoneMap(latestCloudTombstones);
 
-    // Immediately sync local in-memory cache so subsequent reads and snapshots are instant
-    latestCloudRegular = safeRegulars;
-    latestCloudSpecial = safeSpecials;
+      if (!isFullReplace) {
+        // Merge fresh cloud records + our local records using per-record timestamps & explicit tombstones
+        const mergedMap = new Map();
+        const freshAll = [...fresh.regulars, ...fresh.specials];
 
-    // Save locally to storage immediately
-    saveRecords(cleaned);
+        freshAll.forEach(cloudRec => {
+          if (!cloudRec || cloudRec.isDeleted) return;
+          const key = getCanonicalRecordKey(cloudRec);
+          if (!key) return;
+          const recKeys = buildRecordKeys(cloudRec);
+          const recTs = getRecordTimestamp(cloudRec);
+          if (recKeys.some(k => deletedSet.has(k))) return;
+          if (recKeys.some(k => !unmarkSet.has(k) && latestCloudTombstones[k] && latestCloudTombstones[k] >= recTs)) return;
+          mergedMap.set(key, cloudRec);
+        });
 
-    // Dispatch update event for synchronous UI response across components
-    try {
-      window.dispatchEvent(new CustomEvent('electricity_records_updated', { detail: cleaned }));
-    } catch (e) {}
+        localCleaned.forEach(localRec => {
+          const key = getCanonicalRecordKey(localRec);
+          if (!key) return;
+          const recKeys = buildRecordKeys(localRec);
+          const localTs = getRecordTimestamp(localRec);
+          if (recKeys.some(k => deletedSet.has(k))) return;
+          if (recKeys.some(k => !unmarkSet.has(k) && latestCloudTombstones[k] && latestCloudTombstones[k] >= localTs)) return;
 
-    // 1. Always save special records to dedicated special collection
-    try {
-      const sanitizedSpecials = safeSpecials.map(sanitizeRecordForCloud).filter(Boolean);
-      await setDoc(SPECIAL_DOC_REF, {
-        records: sanitizedSpecials,
-        lastUpdated: new Date().toISOString(),
-        updatedBy: 'Admin',
-        count: sanitizedSpecials.length
-      });
-    } catch (sErr) {
-      console.warn('Failed to save special records doc to cloud:', sErr);
+          if (!mergedMap.has(key)) {
+            mergedMap.set(key, localRec);
+          } else {
+            const cloudRec = mergedMap.get(key);
+            const cloudTs = getRecordTimestamp(cloudRec);
+            const isExplicitlyTouched = touchedSet.has(key) || recKeys.some(k => touchedSet.has(k));
+            if (isExplicitlyTouched || localTs >= cloudTs) {
+              mergedMap.set(key, localRec);
+            }
+          }
+        });
+
+        finalToWrite = deduplicateRecords(Array.from(mergedMap.values())).filter(r => r && !r.isDeleted);
+      }
+    } catch (fetchErr) {
+      console.warn('Could not fetch fresh cloud state before merge, proceeding with local state:', fetchErr);
     }
 
-    // 2. Chunk regular records into safe 350-item blocks to guarantee 100% success without hitting 1MB limit
-    try {
-      const sanitizedRegulars = safeRegulars.map(sanitizeRecordForCloud).filter(Boolean);
-      const chunks = [];
-      for (let i = 0; i < sanitizedRegulars.length; i += CHUNK_SIZE) {
-        chunks.push(sanitizedRegulars.slice(i, i + CHUNK_SIZE));
-      }
+    const safeSpecials = finalToWrite.filter(r => r && r.isSpecial === true);
+    const safeRegulars = finalToWrite.filter(r => !r.isSpecial);
 
-      // Write all chunk documents in parallel
-      const chunkPromises = chunks.map((chunk, idx) => {
-        return setDoc(getChunkDocRef(idx), {
+    // Update in-memory and local cache with merged result
+    latestCloudRegular = safeRegulars;
+    latestCloudSpecial = safeSpecials;
+    hasLoadedCloudRegular = true;
+    saveRecords(finalToWrite);
+
+    // 2. Write tombstones if modified
+    if (deletedSet.size > 0 || unmarkSet.size > 0) {
+      await setDoc(TOMBSTONES_DOC_REF, {
+        keys: latestCloudTombstones,
+        lastUpdated: new Date().toISOString()
+      });
+    }
+
+    // 3. Save special records to dedicated special document
+    const sanitizedSpecials = safeSpecials.map(sanitizeRecordForCloud).filter(Boolean);
+    await setDoc(SPECIAL_DOC_REF, {
+      records: sanitizedSpecials,
+      lastUpdated: new Date().toISOString(),
+      updatedBy: 'Admin',
+      count: sanitizedSpecials.length
+    });
+
+    // 4. Chunk regular records into safe 350-item blocks
+    const sanitizedRegulars = safeRegulars.map(sanitizeRecordForCloud).filter(Boolean);
+    const chunks = [];
+    for (let i = 0; i < sanitizedRegulars.length; i += CHUNK_SIZE) {
+      chunks.push(sanitizedRegulars.slice(i, i + CHUNK_SIZE));
+    }
+
+    await Promise.all(
+      chunks.map((chunk, idx) =>
+        setDoc(getChunkDocRef(idx), {
           chunkIndex: idx,
           records: chunk,
           count: chunk.length,
           lastUpdated: new Date().toISOString(),
           updatedBy: 'Admin'
-        });
-      });
-      await Promise.all(chunkPromises);
+        })
+      )
+    );
 
-      // Write meta manifest document with totalChunks count
-      await setDoc(META_DOC_REF, {
-        totalChunks: chunks.length,
-        totalRecords: sanitizedRegulars.length,
-        lastUpdated: new Date().toISOString(),
-        updatedBy: 'Admin'
-      });
+    // 5. Update meta manifest document AFTER chunks are written
+    await setDoc(META_DOC_REF, {
+      totalChunks: chunks.length,
+      totalRecords: sanitizedRegulars.length,
+      lastUpdated: new Date().toISOString(),
+      updatedBy: 'Admin'
+    });
 
-      // Clear any orphaned chunks if previously there were more chunks
-      try {
-        const metaSnap = await getDoc(META_DOC_REF);
-        const prevTotal = metaSnap.exists() ? (metaSnap.data().totalChunks || 0) : 0;
-        if (prevTotal > chunks.length) {
-          for (let c = chunks.length; c < prevTotal; c++) {
-            await setDoc(getChunkDocRef(c), { chunkIndex: c, records: [], count: 0 });
-          }
-        }
-      } catch (e) {}
-
-      // Backwards compatibility for single-doc listeners if small enough
-      if (sanitizedRegulars.length <= 400) {
-        try {
-          await setDoc(DOC_REF, {
-            records: sanitizedRegulars,
-            lastUpdated: new Date().toISOString(),
-            updatedBy: 'Admin',
-            count: sanitizedRegulars.length
-          });
-        } catch (e) {}
+    // 6. Clear orphaned chunks using prevTotalChunks read BEFORE overwriting META_DOC_REF!
+    if (prevTotalChunks > chunks.length) {
+      const cleanupPromises = [];
+      for (let c = chunks.length; c < prevTotalChunks; c++) {
+        cleanupPromises.push(setDoc(getChunkDocRef(c), { chunkIndex: c, records: [], count: 0 }));
       }
-    } catch (dErr) {
-      console.error('Failed to save chunked records to cloud:', dErr);
+      await Promise.all(cleanupPromises);
     }
 
-    // 3. Keep persistent cloud backup
-    try {
-      if (cleaned.length >= 1000) {
-        const sanitizedRecords = cleaned.slice(0, 400).map(sanitizeRecordForCloud).filter(Boolean);
-        await setDoc(doc(db, 'portal_data', 'electricity_records_backup'), {
-          records: sanitizedRecords,
+    // Backwards compatibility for legacy single-doc listeners if small enough
+    if (sanitizedRegulars.length <= 400) {
+      try {
+        await setDoc(DOC_REF, {
+          records: sanitizedRegulars,
           lastUpdated: new Date().toISOString(),
-          updatedBy: 'AutoSafetyBackup',
-          count: sanitizedRecords.length
+          updatedBy: 'Admin',
+          count: sanitizedRegulars.length
         });
-      }
-    } catch (bErr) { }
+      } catch (e) {}
+    }
+
+    // Clear pending offline queue for successfully uploaded records
+    const pending = getPendingOfflineKeys();
+    if (pending.size > 0) {
+      finalToWrite.forEach(r => {
+        const k = getCanonicalRecordKey(r);
+        if (k) pending.delete(k);
+      });
+      deletedSet.forEach(k => pending.delete(k));
+      savePendingOfflineKeys(pending);
+    }
+
+    // Broadcast merged final result to React UI
+    try {
+      window.dispatchEvent(new CustomEvent('electricity_records_updated', { detail: finalToWrite }));
+    } catch (e) {}
   } catch (error) {
-    console.error('Failed to save records to Firestore Cloud:', error);
+    console.error('Failed to save records to Firestore Cloud (queued offline):', error);
+    // Mark touched keys as pending offline so they survive until connectivity returns
+    const pending = getPendingOfflineKeys();
+    touchedSet.forEach(k => pending.add(k));
+    savePendingOfflineKeys(pending);
   } finally {
     setTimeout(() => {
-      isLocalSaving = false;
-    }, 1500);
+      activeSavesCount = Math.max(0, activeSavesCount - 1);
+    }, 600);
   }
 }
 
@@ -564,6 +773,7 @@ export async function saveRecordsToCloud(records) {
 export function subscribeToCloudTrash(onUpdateCallback) {
   try {
     const unsubscribe = onSnapshot(TRASH_DOC_REF, (snapshot) => {
+      if (snapshot.metadata?.hasPendingWrites) return;
       if (snapshot.exists()) {
         const data = snapshot.data();
         if (data && Array.isArray(data.trashRecords)) {
@@ -572,8 +782,7 @@ export function subscribeToCloudTrash(onUpdateCallback) {
           return;
         }
       }
-      const current = getStoredTrash();
-      onUpdateCallback(current);
+      onUpdateCallback(getStoredTrash());
     }, (error) => {
       console.warn('Firestore real-time trash subscription error, using local storage:', error);
       onUpdateCallback(getStoredTrash());
@@ -583,20 +792,24 @@ export function subscribeToCloudTrash(onUpdateCallback) {
   } catch (err) {
     console.error('Failed to subscribe to cloud trash:', err);
     onUpdateCallback(getStoredTrash());
-    return () => { };
+    return () => {};
   }
 }
 
 /**
- * Save updated Trash records to Firestore Cloud.
+ * Save updated Trash records to Firestore Cloud (sanitized & capped under 1MB limit).
  */
 export async function saveTrashToCloud(trashRecords) {
   try {
-    saveTrash(trashRecords || []);
+    const list = (Array.isArray(trashRecords) ? trashRecords : [])
+      .slice(0, MAX_TRASH_ITEMS)
+      .map(sanitizeRecordForCloud)
+      .filter(Boolean);
+    saveTrash(list);
     await setDoc(TRASH_DOC_REF, {
-      trashRecords: trashRecords || [],
+      trashRecords: list,
       lastUpdated: new Date().toISOString(),
-      count: (trashRecords || []).length
+      count: list.length
     });
   } catch (error) {
     console.error('Failed to save trash records to Firestore Cloud:', error);
@@ -626,8 +839,6 @@ export function subscribeToFooterSettings(onUpdateCallback) {
           return;
         }
       }
-
-      // Fallback
       onUpdateCallback(DEFAULT_FOOTER);
     }, (err) => {
       console.warn('Footer cloud sync error:', err);
@@ -638,7 +849,7 @@ export function subscribeToFooterSettings(onUpdateCallback) {
   } catch (err) {
     console.error('Failed to subscribe to footer settings:', err);
     onUpdateCallback(DEFAULT_FOOTER);
-    return () => { };
+    return () => {};
   }
 }
 
@@ -667,22 +878,18 @@ export async function saveFooterSettingsToCloud(settings) {
   }
 }
 
-const LOGS_DOC_REF = doc(db, 'portal_data', 'activity_logs');
-
 /**
  * Subscribe to Live Activity Logs from Firestore Cloud and local updates.
  */
 export function subscribeToActivityLogs(onUpdateCallback) {
   try {
-    // Immediate callback from cache if available
     try {
       const cached = JSON.parse(localStorage.getItem('electricity_activity_logs') || '[]');
       if (Array.isArray(cached) && cached.length > 0) {
         onUpdateCallback(cached);
       }
-    } catch (e) { }
+    } catch (e) {}
 
-    // In-app immediate update listener
     const handleLocalUpdate = (e) => {
       if (e?.detail && Array.isArray(e.detail)) {
         onUpdateCallback(e.detail);
@@ -690,7 +897,6 @@ export function subscribeToActivityLogs(onUpdateCallback) {
     };
     window.addEventListener('activity_log_updated', handleLocalUpdate);
 
-    // Live Cloud Subscription
     const unsubscribe = onSnapshot(LOGS_DOC_REF, (snapshot) => {
       if (snapshot.exists()) {
         const data = snapshot.data();
@@ -722,71 +928,69 @@ export function subscribeToActivityLogs(onUpdateCallback) {
     };
   } catch (err) {
     console.error('Failed to subscribe to activity logs:', err);
-    return () => { };
+    return () => {};
   }
 }
 
-
+function compactLogDetails(details) {
+  if (!details || typeof details !== 'object') return {};
+  const allowed = ['fileNumber', 'citizenName', 'status', 'kycStatus', 'count', 'length'];
+  const compact = {};
+  for (const k of allowed) {
+    if (details[k] !== undefined && details[k] !== null && details[k] !== '') {
+      compact[k] = details[k];
+    }
+  }
+  return compact;
+}
 
 /**
- * Log an activity permanently to Firestore Cloud.
+ * Log an activity atomically to Firestore Cloud (compact payload + 500-entry cap so it never hits 1MB).
  */
 export async function logActivity(type, title, details = {}) {
   try {
-    let cloudLogs = [];
-    try {
-      const snap = await getDoc(LOGS_DOC_REF);
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data && Array.isArray(data.logs)) {
-          cloudLogs = data.logs;
-        }
-      }
-    } catch (e) {
-      console.warn('Could not read existing cloud logs:', e);
-    }
-
-    let localLogs = [];
-    try {
-      localLogs = JSON.parse(localStorage.getItem('electricity_activity_logs') || '[]');
-    } catch (e) { }
-
-    // Deduplicate and combine logs
-    const logMap = new Map();
-    cloudLogs.forEach(l => { if (l?.id) logMap.set(l.id, l); });
-    localLogs.forEach(l => { if (l?.id) logMap.set(l.id, l); });
-
     const activeStaff = JSON.parse(localStorage.getItem('electricity_active_staff') || 'null');
     const userName = activeStaff?.name ? `${activeStaff.name} (${activeStaff.title || 'ژووری ١٩'})` : 'کارمەندی ژووری ١٩';
 
     const newLog = {
-      id: 'log-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6),
-      type, // 'STATUS_CHANGE' | 'CREATE' | 'DELETE' | 'EXCEL_IMPORT' | 'WHATSAPP_BROADCAST' | 'DELIVERY'
+      id: 'log-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+      type,
       title,
-      details,
+      details: compactLogDetails(details),
       timestamp: getLocalTimestamp(true),
       user: userName
     };
 
-    const combined = [newLog, ...Array.from(logMap.values())].slice(0, 1000); // Retain up to 1,000 logs
-    localStorage.setItem('electricity_activity_logs', JSON.stringify(combined));
-    window.dispatchEvent(new CustomEvent('activity_log_updated', { detail: combined }));
+    let localLogs = [];
+    try {
+      localLogs = JSON.parse(localStorage.getItem('electricity_activity_logs') || '[]');
+    } catch (e) {}
 
-    await setDoc(LOGS_DOC_REF, {
-      logs: combined,
-      lastUpdated: getLocalTimestamp(true)
-    }, { merge: true });
+    const optimistic = [newLog, ...(Array.isArray(localLogs) ? localLogs : [])].slice(0, MAX_LOG_ITEMS);
+    localStorage.setItem('electricity_activity_logs', JSON.stringify(optimistic));
+    window.dispatchEvent(new CustomEvent('activity_log_updated', { detail: optimistic }));
+
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(LOGS_DOC_REF);
+        const existing = (snap.exists() && Array.isArray(snap.data()?.logs)) ? snap.data().logs : [];
+        const combined = [newLog, ...existing.filter(l => l?.id !== newLog.id)].slice(0, MAX_LOG_ITEMS);
+        tx.set(LOGS_DOC_REF, {
+          logs: combined,
+          lastUpdated: getLocalTimestamp(true)
+        }, { merge: true });
+      });
+    } catch (txErr) {
+      // Fallback non-transactional write if offline/contention
+      await setDoc(LOGS_DOC_REF, {
+        logs: optimistic,
+        lastUpdated: getLocalTimestamp(true)
+      }, { merge: true });
+    }
   } catch (err) {
     console.error('Failed to log activity to cloud:', err);
   }
 }
-
-const STAFF_DOC_REF = doc(db, 'portal_data', 'staff_accounts');
-
-export const DEFAULT_STAFF = [
-  { id: 'staff-1', username: 'aram', name: 'ئارام', role: 'ADMIN', pin: '075075', title: 'بەڕێوەبەری سەرەکی' },
-  { id: 'staff-2', username: 'raad', name: 'ڕەعد', role: 'ADMIN', pin: '1919', title: 'بەڕێوەبەری سەرەکی' }
-];
 
 /**
  * Subscribe to Staff accounts list from Firestore Cloud.
@@ -821,18 +1025,21 @@ export function subscribeToStaffAccounts(onUpdateCallback) {
     return unsubscribe;
   } catch (err) {
     console.error('Failed to subscribe to staff accounts:', err);
-    return () => { };
+    return () => {};
   }
 }
 
 /**
- * Save staff accounts to Firestore Cloud.
+ * Save staff accounts to Firestore Cloud (always strips plaintext PINs and stores SHA-256 pinHash).
  */
 export async function saveStaffAccountsToCloud(staffList) {
   try {
-    localStorage.setItem('electricity_staff_list', JSON.stringify(staffList));
+    const safeList = (Array.isArray(staffList) ? staffList : [])
+      .map(sanitizeStaffForCloud)
+      .filter(Boolean);
+    localStorage.setItem('electricity_staff_list', JSON.stringify(safeList));
     await setDoc(STAFF_DOC_REF, {
-      staff: staffList,
+      staff: safeList,
       lastUpdated: new Date().toISOString()
     });
   } catch (err) {
@@ -840,14 +1047,11 @@ export async function saveStaffAccountsToCloud(staffList) {
   }
 }
 
-const WA_DOC_REF = doc(db, 'portal_data', 'whatsapp_template');
-
 /**
  * Subscribe to WhatsApp Message Template from Firestore Cloud.
  */
 export function subscribeToWhatsAppTemplate(onUpdateCallback) {
   try {
-    // Initial local value callback
     const initialLocal = localStorage.getItem('electricity_whatsapp_template');
     if (initialLocal) {
       onUpdateCallback(initialLocal);
@@ -863,9 +1067,7 @@ export function subscribeToWhatsAppTemplate(onUpdateCallback) {
         }
       }
       const local = localStorage.getItem('electricity_whatsapp_template');
-      if (local) {
-        onUpdateCallback(local);
-      }
+      if (local) onUpdateCallback(local);
     }, (err) => {
       console.warn('WhatsApp template cloud sync error, using local:', err);
       const local = localStorage.getItem('electricity_whatsapp_template');
@@ -875,7 +1077,7 @@ export function subscribeToWhatsAppTemplate(onUpdateCallback) {
     return unsubscribe;
   } catch (err) {
     console.error('Failed to subscribe to whatsapp template:', err);
-    return () => { };
+    return () => {};
   }
 }
 
@@ -888,7 +1090,7 @@ export async function saveWhatsAppTemplateToCloud(template) {
       localStorage.setItem('electricity_whatsapp_template', template);
       window.dispatchEvent(new CustomEvent('whatsapp_template_updated', { detail: template }));
       await setDoc(WA_DOC_REF, {
-        template: template,
+        template,
         lastUpdated: new Date().toISOString()
       });
     }
@@ -898,35 +1100,90 @@ export async function saveWhatsAppTemplateToCloud(template) {
 }
 
 /**
- * Cloud Backup & Safety Management
+ * Chunked Cloud Backup & Restore (handles any number of records without hitting Firestore's 1MB limit!).
  */
-const BACKUP_DOC_REF = doc(db, 'portal_data', 'electricity_records_backup');
-
 export async function takeCloudBackup(records, reason = 'باکئەپی دەستی لەلایەن بەڕێوەبەر') {
   try {
-    if (!records || !records.length) return false;
-    const backupPayload = {
-      records: records,
-      backupTimestamp: new Date().toISOString(),
-      timestampFormatted: getLocalTimestamp(true),
-      count: records.length,
+    if (!Array.isArray(records) || !records.length) return false;
+    const sanitized = deduplicateRecords(records).map(sanitizeRecordForCloud).filter(Boolean);
+    const chunks = [];
+    for (let i = 0; i < sanitized.length; i += CHUNK_SIZE) {
+      chunks.push(sanitized.slice(i, i + CHUNK_SIZE));
+    }
+
+    // Read previous backup chunk count before overwriting meta
+    let prevChunks = 0;
+    try {
+      const prevMeta = await getDoc(BACKUP_META_REF);
+      if (prevMeta.exists()) prevChunks = Number(prevMeta.data()?.totalChunks) || 0;
+    } catch (e) {}
+
+    const timestampIso = new Date().toISOString();
+    const timestampFormatted = getLocalTimestamp(true);
+
+    await Promise.all(
+      chunks.map((chunk, idx) =>
+        setDoc(getBackupChunkRef(idx), {
+          chunkIndex: idx,
+          records: chunk,
+          count: chunk.length,
+          backupTimestamp: timestampIso
+        })
+      )
+    );
+
+    const metaPayload = {
+      totalChunks: chunks.length,
+      count: sanitized.length,
+      backupTimestamp: timestampIso,
+      timestampFormatted,
       reason
     };
-    await setDoc(BACKUP_DOC_REF, backupPayload);
-    localStorage.setItem('electricity_portal_records_safety_backup', JSON.stringify(records));
-    localStorage.setItem('electricity_portal_backup_time', new Date().toISOString());
-    return backupPayload;
+    await setDoc(BACKUP_META_REF, metaPayload);
+
+    // Clean up orphaned backup chunks if backup shrunk
+    if (prevChunks > chunks.length) {
+      for (let c = chunks.length; c < prevChunks; c++) {
+        await setDoc(getBackupChunkRef(c), { chunkIndex: c, records: [], count: 0 });
+      }
+    }
+
+    try {
+      localStorage.setItem('electricity_portal_records_safety_backup', JSON.stringify(sanitized));
+      localStorage.setItem('electricity_portal_backup_time', timestampIso);
+    } catch (e) {}
+
+    return metaPayload;
   } catch (err) {
-    console.error('Failed to save cloud backup:', err);
+    console.error('Failed to save chunked cloud backup:', err);
     return false;
   }
 }
 
 export async function getLatestCloudBackup() {
   try {
-    const snap = await getDoc(BACKUP_DOC_REF);
-    if (snap.exists()) {
-      return snap.data();
+    const metaSnap = await getDoc(BACKUP_META_REF);
+    if (metaSnap.exists()) {
+      const meta = metaSnap.data();
+      const totalChunks = Number(meta.totalChunks) || 0;
+      if (totalChunks > 0) {
+        const chunkSnaps = await Promise.all(
+          Array.from({ length: totalChunks }, (_, idx) => getDoc(getBackupChunkRef(idx)))
+        );
+        const allRecords = [];
+        chunkSnaps.forEach(cs => {
+          if (cs.exists() && Array.isArray(cs.data()?.records)) {
+            allRecords.push(...cs.data().records);
+          }
+        });
+        return { ...meta, records: allRecords };
+      }
+    }
+
+    // Fallback to legacy single-doc backup if chunked backup doesn't exist yet
+    const legacySnap = await getDoc(BACKUP_DOC_REF);
+    if (legacySnap.exists()) {
+      return legacySnap.data();
     }
     return null;
   } catch (err) {
@@ -934,6 +1191,3 @@ export async function getLatestCloudBackup() {
     return null;
   }
 }
-
-
-

@@ -48,7 +48,8 @@ import {
   saveCustomWhatsAppTemplate,
   DEFAULT_WHATSAPP_TEMPLATE
 } from '../utils/whatsappHelper';
-import { ROLES, ROLE_CONFIG, getStaffRole, canManageSettings } from '../utils/permissions';
+import { ROLES, ROLE_CONFIG, getStaffRole, canManageSettings, canAccessSettings } from '../utils/permissions';
+import { hashPin, verifyStaffPin, sanitizeStaffForCloud, sanitizeStaffForSession } from '../utils/authCrypto';
 
 export default function SettingsTab({ onResetData, records = [], activeStaff = null }) {
   // ── Password / PIN State ──
@@ -120,13 +121,17 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
     };
   }, []);
 
+  const isAdminUser = canManageSettings(activeStaff);
+  const allowSettingsAccess = canAccessSettings(activeStaff);
+
   // ── Start Editing a Staff User ──
   const handleStartEditStaff = (staff) => {
+    if (!isAdminUser) return;
     setEditingStaffId(staff.id);
     setNewStaffUsername(staff.username || staff.name || '');
     setNewStaffName(staff.name || '');
     setNewStaffTitle(staff.title || 'فەرمانبەری ژووری ١٩');
-    setNewStaffPin(staff.pin || '');
+    setNewStaffPin('');
     setNewStaffRole(staff.role || 'STAFF');
   };
 
@@ -143,25 +148,35 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
   // ── Staff Add or Update Handler ──
   const handleSaveStaff = (e) => {
     e.preventDefault();
-    if (!newStaffName.trim() || !newStaffPin.trim()) return;
+    if (!isAdminUser) return;
+    if (!newStaffName.trim()) return;
+    if (!editingStaffId && newStaffPin.trim().length < 4) {
+      alert('تکایە پاسۆردێک بنووسە کە لانیکەم ٤ پیت یان ژمارە بێت.');
+      return;
+    }
+    if (editingStaffId && newStaffPin.trim() && newStaffPin.trim().length < 4) {
+      alert('پاسۆردی نوێ دەبێت لانیکەم ٤ پیت یان ژمارە بێت.');
+      return;
+    }
 
     const currentList = Array.isArray(staffList) ? staffList : DEFAULT_STAFF;
 
     if (editingStaffId) {
-      // Update existing staff
+      // Update existing staff (preserve existing pinHash if password field left blank)
       const updated = currentList.map(s => {
         if (s.id === editingStaffId) {
+          const base = sanitizeStaffForCloud(s);
           return {
-            ...s,
+            ...base,
             username: (newStaffUsername.trim() || newStaffName.trim()).toLowerCase(),
             name: newStaffName.trim(),
             title: newStaffTitle.trim() || 'فەرمانبەری ژووری ١٩',
-            pin: newStaffPin.trim(),
+            pinHash: newStaffPin.trim() ? hashPin(newStaffPin.trim()) : base.pinHash,
             role: newStaffRole
           };
         }
-        return s;
-      });
+        return sanitizeStaffForCloud(s);
+      }).filter(Boolean);
 
       setStaffList(updated);
       saveStaffAccountsToCloud(updated);
@@ -174,17 +189,17 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
       setStaffMsg('گۆڕانکارییەکانی یوزەر بە سەرکەوتوویی لە کڵاود پاشەکەوت کران ✓');
       setTimeout(() => setStaffMsg(''), 3000);
     } else {
-      // Add new staff
+      // Add new staff with SHA-256 hashed password
       const newStaff = {
         id: 'staff-' + Date.now(),
         username: (newStaffUsername.trim() || newStaffName.trim()).toLowerCase(),
         name: newStaffName.trim(),
         title: newStaffTitle.trim() || 'فەرمانبەری ژووری ١٩',
-        pin: newStaffPin.trim(),
+        pinHash: hashPin(newStaffPin.trim()),
         role: newStaffRole
       };
 
-      const updated = [...currentList, newStaff];
+      const updated = [...currentList.map(sanitizeStaffForCloud).filter(Boolean), newStaff];
       setStaffList(updated);
       saveStaffAccountsToCloud(updated);
       logActivity('STATUS_CHANGE', `زیادکردنی یوزەری نوێ: [${newStaff.name}] (@${newStaff.username})`);
@@ -199,20 +214,23 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
 
   // ── Staff Delete Handler ──
   const handleDeleteStaff = (staffId, staffName) => {
+    if (!isAdminUser) return;
     const currentList = Array.isArray(staffList) ? staffList : DEFAULT_STAFF;
     if (currentList.length <= 1) {
       alert('ناتوانیت هەموو فەرمانبەرەکان بسڕیتەوە! لانیکەم دەبێت یەک ئەکاونت بمێنێتەوە.');
       return;
     }
-    const updated = currentList.filter(s => s.id !== staffId);
+    if (!window.confirm(`ئایا دڵنیایت لە سڕینەوەی ئەکاونتی (${staffName})؟`)) return;
+    const updated = currentList.filter(s => s.id !== staffId).map(sanitizeStaffForCloud).filter(Boolean);
     setStaffList(updated);
     saveStaffAccountsToCloud(updated);
     logActivity('STATUS_CHANGE', `سڕینەوەی ئەکاونتی فەرمانبەر: [${staffName}]`);
   };
 
-  // ── Change PIN / Password handler (Full Cloud & Local Sync) ──
+  // ── Change PIN / Password handler (Strict SHA-256 Verification, No Hardcoded Backdoor) ──
   const handleChangePIN = (e) => {
     e.preventDefault();
+    if (!allowSettingsAccess) return;
     
     // Determine active staff user
     let currentStaff = activeStaff;
@@ -224,25 +242,29 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
 
     const currentList = Array.isArray(staffList) ? staffList : DEFAULT_STAFF;
     
-    // Find target staff in list
+    // Find exact target staff in list (never fall back blindly to primary admin!)
     const matchedIndex = currentList.findIndex(s => 
       (currentStaff?.id && s.id === currentStaff.id) ||
       (currentStaff?.username && s.username === currentStaff.username) ||
       (currentStaff?.name && s.name === currentStaff.name)
     );
 
-    const targetStaff = matchedIndex !== -1 ? currentList[matchedIndex] : currentList[0];
-    const expectedPin = String(targetStaff?.pin || currentStaff?.pin || localStorage.getItem('electricity_portal_pin') || '075075').trim();
+    if (matchedIndex === -1) {
+      setPinStatus('wrong-current');
+      return;
+    }
+
+    const targetStaff = currentList[matchedIndex];
     const cleanCurrent = String(currentPin || '').trim();
     const cleanNew = String(newPin || '').trim();
     const cleanConfirm = String(confirmPin || '').trim();
 
-    // Verify current PIN (supports active staff pin, legacy pin, or master pin)
-    if (cleanCurrent !== expectedPin && cleanCurrent !== '075075' && cleanCurrent !== localStorage.getItem('electricity_portal_pin')) {
+    // Verify current PIN strictly against target staff's hash/pin
+    if (!verifyStaffPin(cleanCurrent, targetStaff)) {
       setPinStatus('wrong-current');
       return;
     }
-    if (cleanNew.length < 3) {
+    if (cleanNew.length < 4) {
       setPinStatus('too-short');
       return;
     }
@@ -251,25 +273,29 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
       return;
     }
 
-    // Update staff in list and cloud
-    let updatedStaffList;
-    if (matchedIndex !== -1) {
-      updatedStaffList = currentList.map((s, idx) => idx === matchedIndex ? { ...s, pin: cleanNew } : s);
-    } else {
-      updatedStaffList = currentList.map((s, idx) => idx === 0 ? { ...s, pin: cleanNew } : s);
-    }
+    // Update ONLY matched staff with new SHA-256 hash and sanitize all records
+    const newHash = hashPin(cleanNew);
+    const updatedStaffList = currentList.map((s, idx) => {
+      const sanitized = sanitizeStaffForCloud(s);
+      if (idx === matchedIndex) {
+        return { ...sanitized, pinHash: newHash };
+      }
+      return sanitized;
+    }).filter(Boolean);
 
     setStaffList(updatedStaffList);
     saveStaffAccountsToCloud(updatedStaffList);
 
-    // Update local storage
-    localStorage.setItem('electricity_portal_pin', cleanNew);
-    if (targetStaff) {
-      const updatedStaff = { ...targetStaff, pin: cleanNew };
-      localStorage.setItem('electricity_active_staff', JSON.stringify(updatedStaff));
-    }
+    // Clean up any legacy plaintext pin in localStorage and store sanitized session
+    try {
+      localStorage.removeItem('electricity_portal_pin');
+      const safeUser = sanitizeStaffForSession(updatedStaffList[matchedIndex]);
+      if (safeUser) {
+        localStorage.setItem('electricity_active_staff', JSON.stringify(safeUser));
+      }
+    } catch (err) {}
 
-    logActivity('STATUS_CHANGE', `گۆڕینی پاسۆردی هەژمار بۆ: [${targetStaff?.name || 'بەڕێوەبەر'}]`);
+    logActivity('STATUS_CHANGE', `گۆڕینی پاسۆردی هەژمار بۆ: [${targetStaff?.name || 'فەرمانبەر'}]`);
 
     setPinStatus('success');
     setCurrentPin('');
@@ -281,6 +307,7 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
   // ── Save directorate name ──
   const handleSaveDirectorate = (e) => {
     e.preventDefault();
+    if (!isAdminUser) return;
     localStorage.setItem('electricity_directorate_title', directorateName);
     setDirSaved(true);
     setTimeout(() => setDirSaved(false), 2500);
@@ -289,6 +316,7 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
   // ── Save Footer Settings to Cloud ──
   const handleSaveFooter = (e) => {
     e.preventDefault();
+    if (!isAdminUser) return;
     saveFooterSettingsToCloud(footerData);
     setFooterSaved(true);
     setTimeout(() => setFooterSaved(false), 3000);
@@ -296,6 +324,7 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
 
   // ── Reset Footer to Defaults ──
   const handleResetFooter = () => {
+    if (!isAdminUser) return;
     const defaults = {
       description: 'پڕۆژەی نیشتمانیی ڕووناکی؛ پڕۆژەی حکومەتی هەرێمی کوردستان و وەزارەتی کارەبا بۆ دابینکردنی کارەبای ٢٤ کاتژمێری و مۆدێرنکردنی خزمەتگوزارییەکانی هاووڵاتیان.',
       hotline: '1992',
@@ -317,6 +346,7 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
   // ── WhatsApp Template Handlers ──
   const handleSaveWaTemplate = (e) => {
     e.preventDefault();
+    if (!isAdminUser) return;
     saveCustomWhatsAppTemplate(waTemplate);
     saveWhatsAppTemplateToCloud(waTemplate);
     setWaSaved(true);
@@ -326,6 +356,7 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
   };
 
   const handleResetWaTemplate = () => {
+    if (!isAdminUser) return;
     if (window.confirm('ئایا دڵنیایت لە گەڕاندنەوەی دەقی نامەی واتسئاپ بۆ دەقی بنەڕەت؟')) {
       setWaTemplate(DEFAULT_WHATSAPP_TEMPLATE);
       saveCustomWhatsAppTemplate(DEFAULT_WHATSAPP_TEMPLATE);
@@ -352,6 +383,20 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
 
   const currentStaffArray = Array.isArray(staffList) ? staffList : DEFAULT_STAFF;
   const recordsCount = Array.isArray(records) ? records.length : 0;
+
+  if (!allowSettingsAccess) {
+    return (
+      <div className="max-w-xl mx-auto my-10 p-8 rounded-3xl bg-white dark:bg-slate-900 border-2 border-rose-500/30 shadow-xl text-center space-y-3">
+        <div className="w-14 h-14 rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center mx-auto">
+          <Lock className="w-7 h-7" />
+        </div>
+        <h3 className="text-lg font-black text-slate-900 dark:text-white">دەسەڵاتی دەستڕاگەیشتنت نییە</h3>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          تەنها بەڕێوەبەر و فەرمانبەر دەتوانن بچنە بەشی ڕێکخستنەکان. هەژماری بینەر (Viewer) تەنها بۆ خوێندنەوەیە.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 animate-fadeIn">
@@ -508,7 +553,8 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
           </form>
         </div>
 
-        {/* ── Directorate & Logo ───────────────────────────── */}
+        {/* ── Directorate & Logo (Admin Only) ───────────────────────────── */}
+        {isAdminUser && (
         <div className="space-y-6">
           <div className="p-6 rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4 transition-colors">
             <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3 text-slate-900 dark:text-white font-bold text-sm">
@@ -551,9 +597,13 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
             </div>
           </div>
         </div>
+        )}
 
       </div>
 
+      {/* ── ADMIN-ONLY SYSTEM MANAGEMENT SECTIONS ── */}
+      {isAdminUser && (
+      <>
       {/* ── NEW: Staff Accounts Management Card ── */}
       <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-xl space-y-6 transition-colors">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
@@ -611,12 +661,13 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
                 </span>
               </div>
 
-              {/* Card Bottom: Password + Action Buttons */}
+              {/* Card Bottom: Password Status (NEVER expose plaintext PIN) + Action Buttons */}
               <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 dark:border-slate-800/80 text-xs">
                 <div className="flex items-center gap-1.5">
                   <span className="text-slate-500 dark:text-slate-400 font-bold">پاسۆرد:</span>
-                  <span className="font-mono font-black text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-500/15 px-2 py-0.5 rounded-md border border-amber-400/40">
-                    {staff.pin}
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-500/15 px-2 py-0.5 rounded-md border border-emerald-400/40 flex items-center gap-1">
+                    <Lock className="w-3 h-3" />
+                    <span>••••••••</span>
                   </span>
                 </div>
 
@@ -714,11 +765,13 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">پاسۆرد (Password):</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  {editingStaffId ? 'پاسۆردی نوێ (ئارەزوومەندانە):' : 'پاسۆرد (لانیکەم ٤ پیت):'}
+                </label>
                 <input
-                  type="text"
-                  required
-                  placeholder="پاسۆرد بۆ چوونەژوورەوە"
+                  type="password"
+                  required={!editingStaffId}
+                  placeholder={editingStaffId ? 'بەتاڵی جێبهێڵە گەر ناگۆڕێت' : 'پاسۆرد بۆ چوونەژوورەوە'}
                   value={newStaffPin}
                   onChange={(e) => setNewStaffPin(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-mono font-bold focus:outline-none focus:border-amber-500 shadow-sm"
@@ -1197,7 +1250,7 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
           {/* Reset to Factory Defaults */}
           <button
             type="button"
-            onClick={onResetData}
+            onClick={() => onResetData && onResetData()}
             className="p-4 rounded-2xl bg-rose-50/60 dark:bg-rose-950/20 border-2 border-rose-500/30 hover:border-rose-500 text-right space-y-1 transition-all shadow-sm active:scale-95"
           >
             <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400 font-bold text-xs sm:text-sm">
@@ -1211,6 +1264,8 @@ export default function SettingsTab({ onResetData, records = [], activeStaff = n
 
         </div>
       </div>
+      </>
+      )}
 
       {/* ── SYSTEM INFORMATION & DEVELOPER CREDITS CARD ── */}
       <div className="p-5 sm:p-7 rounded-2xl sm:rounded-3xl bg-gradient-to-br from-amber-500/10 via-white to-amber-500/5 dark:from-amber-500/10 dark:via-slate-900 dark:to-slate-950 border-2 border-amber-500/30 shadow-xl space-y-5 transition-colors text-right">

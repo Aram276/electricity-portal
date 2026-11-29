@@ -1,5 +1,5 @@
 const fs = require('fs');
-const logs = JSON.parse(fs.readFileSync('public/cloud_logs_dump.json', 'utf8'));
+const logs = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_logs_dump.json', 'utf8'));
 
 const existingFiles = ['2', '141', '205', '232', '296', '302', '305', '433', '440', '538', '712', '722', '751'];
 

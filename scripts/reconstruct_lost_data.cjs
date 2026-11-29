@@ -1,5 +1,5 @@
 const fs = require('fs');
-const logs = JSON.parse(fs.readFileSync('public/cloud_logs_dump.json', 'utf8'));
+const logs = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_logs_dump.json', 'utf8'));
 
 // Filter all CREATE / ADD_RECORD / EDIT_RECORD logs
 const relevantLogs = logs.filter(l => 
@@ -84,4 +84,4 @@ newFiles.forEach(f => {
   console.log(`File #${f.fileNumber}: ${f.citizenName} | Status: ${f.status} | KYC: ${f.kycStatus} | Date: ${f.submissionDate}`);
 });
 
-fs.writeFileSync('public/reconstructed_files.json', JSON.stringify(newFiles, null, 2));
+fs.writeFileSync('backups/legacy_dumps/reconstructed_files.json', JSON.stringify(newFiles, null, 2));

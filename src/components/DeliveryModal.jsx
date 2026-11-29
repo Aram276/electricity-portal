@@ -38,13 +38,12 @@ export default function DeliveryModal({ record, isOpen, onClose, onConfirm }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    const isDone = kycStatus === 'DONE_BY_US' || kycStatus === 'PRE_VERIFIED';
     onConfirm(
-      record.id, 
-      receiverName, 
-      deliveryDateTime, 
+      record.id,
+      receiverName,
+      deliveryDateTime,
       note,
-      isDone,
+      kycStatus,
       nationalId.trim()
     );
   };

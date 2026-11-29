@@ -37,7 +37,7 @@ export default function AnalyticsTab({ records = [] }) {
   const withRealName = records.filter(r => r.citizenName && r.citizenName !== 'هاوبەشی کارەبا' && r.citizenName.trim() !== '').length;
   const genericName = total - withRealName;
 
-  const todayStr = getKurdistanDate();
+  const todayStr = getKurdistanDate().slice(0, 10);
   const intakeToday = records.filter(r => r.submissionDate === todayStr).length;
   const deliveredToday = records.filter(r => r.deliveredDate && r.deliveredDate.startsWith(todayStr)).length;
 

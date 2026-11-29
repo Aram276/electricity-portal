@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect, useRef, Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FileSpreadsheet,
@@ -45,7 +45,6 @@ import { getKurdistanDateTime, getKurdistanDate, formatKurdistanDateTime } from 
 import RoonakiLogo from './RoonakiLogo';
 import DailyIntake from './DailyIntake';
 import SettingsTab from './SettingsTab';
-import AnalyticsTab from './AnalyticsTab';
 import ActivityLogTab from './ActivityLogTab';
 import SpecialFilesTab from './SpecialFilesTab';
 import FastCheckoutModal from './FastCheckoutModal';
@@ -65,10 +64,13 @@ import {
   canDelete,
   canImportExcel,
   canManageSettings,
+  canAccessSettings,
   canSendBroadcast,
   isViewer,
   ROLE_CONFIG
 } from '../utils/permissions';
+
+const AnalyticsTab = lazy(() => import('./AnalyticsTab'));
 
 // Convert Arabic & Persian / Kurdish numerals (٠-٩, ۰-۹) to standard Latin digits (0-9)
 function toLatinDigits(str) {
@@ -491,17 +493,21 @@ export default function AdminDashboard({
     const nowTs = Date.now();
     const updates = { status: newStatus, updatedAt: nowTs };
     if (newStatus === 'DELIVERED') {
+      const resolvedKyc = (target.kycStatus === 'PRE_VERIFIED' || target.kycType === 'PRE_VERIFIED') ? 'PRE_VERIFIED' : 'DONE_BY_US';
       updates.deliveredDate = target.deliveredDate || nowTime;
       updates.deliveredBy = target.deliveredBy || staffName;
       updates.handledBy = target.handledBy || staffName;
       updates.receiverName = target.receiverName || (target.hasRealName ? target.citizenName : 'هاوبەشی کارەبا');
       updates.isKycDone = true;
-      updates.kycStatus = 'DONE_BY_US';
+      updates.kycStatus = resolvedKyc;
+      updates.kycType = resolvedKyc;
     } else if (newStatus === 'COMPLETED') {
+      const resolvedKyc = (target.kycStatus === 'PRE_VERIFIED' || target.kycType === 'PRE_VERIFIED') ? 'PRE_VERIFIED' : 'DONE_BY_US';
       updates.completionDate = target.completionDate || nowTime.slice(0, 10);
       updates.handledBy = target.handledBy || staffName;
       updates.isKycDone = true;
-      updates.kycStatus = 'DONE_BY_US';
+      updates.kycStatus = resolvedKyc;
+      updates.kycType = resolvedKyc;
     } else if (newStatus === 'IN_PROGRESS') {
       updates.deliveredDate = null;
       updates.deliveredBy = '';
@@ -644,13 +650,13 @@ export default function AdminDashboard({
       inProgress,
       delivered,
       withNames,
-      withoutNames: total - withNames,
+      withoutNames: Math.max(0, regularTotal - withNames),
       noPhone,
-      hasPhone: total - noPhone,
+      hasPhone: Math.max(0, regularTotal - noPhone),
       noId,
-      hasId: total - noId,
+      hasId: Math.max(0, regularTotal - noId),
       withReceiver,
-      withoutReceiver: total - withReceiver,
+      withoutReceiver: Math.max(0, regularTotal - withReceiver),
       incomplete,
       yellowFolders,
       papers,
@@ -892,6 +898,7 @@ export default function AdminDashboard({
   const allowDelete = canDelete(activeStaff);
   const allowImport = canImportExcel(activeStaff);
   const allowSettings = canManageSettings(activeStaff);
+  const allowSettingsAccess = canAccessSettings(activeStaff);
   const allowBroadcast = canSendBroadcast(activeStaff);
   const viewerMode = isViewer(activeStaff);
 
@@ -1155,26 +1162,28 @@ export default function AdminDashboard({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => { setActiveTab('settings'); setIsSidebarOpen(false); }}
-                  className={`w-full flex items-center justify-between p-3 rounded-2xl text-xs sm:text-sm font-black transition-all ${activeTab === 'settings'
-                    ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20 ring-2 ring-amber-400/50'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 border border-transparent hover:border-slate-200 dark:hover:border-slate-700'
-                    }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className={`p-2 rounded-xl ${activeTab === 'settings' ? 'bg-slate-950 text-amber-400' : 'bg-slate-500/15 text-slate-600 dark:text-slate-400'}`}>
-                      <Settings className="w-4 h-4" />
-                    </div>
-                    <div className="text-right">
-                      <div>ڕێکخستنی سیستەم و ڕۆڵەکان</div>
-                      <div className={`text-[10px] font-normal ${activeTab === 'settings' ? 'text-slate-900' : 'text-slate-400'}`}>
-                        کارمەندان، مۆڵەتەکان، و زانیاری فەرمانگە
+                {allowSettingsAccess && (
+                  <button
+                    type="button"
+                    onClick={() => { setActiveTab('settings'); setIsSidebarOpen(false); }}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl text-xs sm:text-sm font-black transition-all ${activeTab === 'settings'
+                      ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20 ring-2 ring-amber-400/50'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 border border-transparent hover:border-slate-200 dark:hover:border-slate-700'
+                      }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-xl ${activeTab === 'settings' ? 'bg-slate-950 text-amber-400' : 'bg-slate-500/15 text-slate-600 dark:text-slate-400'}`}>
+                        <Settings className="w-4 h-4" />
+                      </div>
+                      <div className="text-right">
+                        <div>{allowSettings ? 'ڕێکخستنی سیستەم و ڕۆڵەکان' : 'هەژماری من و پاسۆرد'}</div>
+                        <div className={`text-[10px] font-normal ${activeTab === 'settings' ? 'text-slate-900' : 'text-slate-400'}`}>
+                          {allowSettings ? 'کارمەندان، مۆڵەتەکان، و زانیاری فەرمانگە' : 'گۆڕینی پاسۆردی هەژماری خۆت'}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+                )}
               </div>
 
               {/* Section 2: Quick Tools */}
@@ -1308,11 +1317,14 @@ export default function AdminDashboard({
       )}
 
       {/* View 1: Daily Quick Intake */}
-      {activeTab === 'daily' && (
+      {activeTab === 'daily' && allowCreate && (
         <DailyIntake
           records={records}
           onSaveRecord={onSaveRecord}
           onDeleteRecord={onDeleteRecord}
+          allowCreate={allowCreate}
+          allowEdit={allowEdit}
+          allowDelete={allowDelete}
         />
       )}
 
@@ -2451,10 +2463,12 @@ export default function AdminDashboard({
           onToggleSpecial={handleToggleSpecial}
           onUpdateStatus={handleStatusChangeWithStaff || onUpdateStatus}
           onSaveRecord={onSaveRecord}
+          onBatchEditRecords={onBatchEditRecords}
           onDeleteRecord={onDeleteRecord}
           onOpenEditModal={onOpenEditModal}
           onOpenDeliveryModal={onOpenDeliveryModal}
           onOpenPrintModal={onOpenPrintModal}
+          allowCreate={allowCreate}
           allowEdit={allowEdit}
           allowDeliver={allowDeliver}
           allowDelete={allowDelete}
@@ -2463,9 +2477,11 @@ export default function AdminDashboard({
 
       {/* View 3: Analytics & Reports */}
       {activeTab === 'analytics' && (
-        <AnalyticsTab
-          records={records}
-        />
+        <Suspense fallback={<div className="p-8 text-center text-xs font-bold text-slate-500">بارکردنی ئامار و شیکاری...</div>}>
+          <AnalyticsTab
+            records={records}
+          />
+        </Suspense>
       )}
 
       {/* View 4: Audit Activity Logs */}
@@ -2474,7 +2490,7 @@ export default function AdminDashboard({
       )}
 
       {/* View 5: Settings & Logo */}
-      {activeTab === 'settings' && (
+      {activeTab === 'settings' && allowSettingsAccess && (
         <SettingsTab
           records={records}
           activeStaff={activeStaff}
@@ -2483,7 +2499,7 @@ export default function AdminDashboard({
       )}
 
       {/* View 6: Recycle Bin / Trash */}
-      {activeTab === 'trash' && (
+      {activeTab === 'trash' && allowDelete && (
         <TrashTab
           trashRecords={trashRecords}
           onRestoreRecord={onRestoreRecord}
@@ -2679,12 +2695,13 @@ export default function AdminDashboard({
               <button
                 type="button"
                 onClick={() => {
-                  const updates = { updatedAt: Date.now() };
+                  const updates = {};
                   if (bulkEditForm.status) {
                     updates.status = bulkEditForm.status;
                     if (bulkEditForm.status === 'COMPLETED' || bulkEditForm.status === 'DELIVERED') {
                       updates.isKycDone = true;
-                      updates.kycStatus = 'DONE';
+                      updates.kycStatus = 'DONE_BY_US';
+                      updates.kycType = 'DONE_BY_US';
                     }
                     if (bulkEditForm.status === 'COMPLETED') {
                       updates.completionDate = getKurdistanDate();
@@ -2707,6 +2724,8 @@ export default function AdminDashboard({
                     alert('تکایە لانیکەم یەک خانە دیاریبکە بۆ نوێکردنەوە');
                     return;
                   }
+
+                  updates.updatedAt = Date.now();
 
                   if (onBatchEditRecords) {
                     onBatchEditRecords(selectedIds, updates);

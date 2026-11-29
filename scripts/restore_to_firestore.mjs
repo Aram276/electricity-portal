@@ -18,9 +18,9 @@ async function restoreData() {
   console.log('🔄 Starting Full Data Restoration & Synchronization...');
 
   // 1. Load current cloud records
-  const currentRecords = JSON.parse(fs.readFileSync('public/cloud_records_dump.json', 'utf8'));
-  const reconstructedNew = JSON.parse(fs.readFileSync('public/reconstructed_files.json', 'utf8'));
-  const logs = JSON.parse(fs.readFileSync('public/cloud_logs_dump.json', 'utf8'));
+  const currentRecords = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_records_dump.json', 'utf8'));
+  const reconstructedNew = JSON.parse(fs.readFileSync('backups/legacy_dumps/reconstructed_files.json', 'utf8'));
+  const logs = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_logs_dump.json', 'utf8'));
 
   console.log(`Current cloud records: ${currentRecords.length}`);
   console.log(`Reconstructed new files (934-972): ${reconstructedNew.length}`);
@@ -127,8 +127,8 @@ async function restoreData() {
   console.log('✅ Restoration log added to Firestore!');
 
   // Save copy locally for safety
-  fs.writeFileSync('public/final_restored_records.json', JSON.stringify(finalRecords, null, 2));
-  console.log('💾 Local backup saved to public/final_restored_records.json');
+  fs.writeFileSync('backups/legacy_dumps/final_restored_records.json', JSON.stringify(finalRecords, null, 2));
+  console.log('💾 Local backup saved to backups/legacy_dumps/final_restored_records.json');
 }
 
 restoreData().then(() => {

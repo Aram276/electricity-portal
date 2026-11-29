@@ -1,6 +1,7 @@
 /**
  * Role-Based Access Control (RBAC) & Permissions Helper
  * Projects: Electricity Directorate & Room 19 Admin Portal
+ * Security policy: FAIL-CLOSED — missing or unrecognized roles default to VIEWER (Read-Only).
  */
 
 export const ROLES = {
@@ -28,14 +29,14 @@ export const ROLE_CONFIG = {
 };
 
 /**
- * Check if the active staff has a specific role
+ * Determine staff role with strict fail-closed default (VIEWER).
  */
 export function getStaffRole(staff) {
-  if (!staff) return ROLES.ADMIN;
-  const raw = String(staff.role || 'ADMIN').toUpperCase().trim();
-  if (raw === 'VIEWER') return ROLES.VIEWER;
+  if (!staff || typeof staff !== 'object') return ROLES.VIEWER;
+  const raw = String(staff.role || '').toUpperCase().trim();
+  if (raw === 'ADMIN') return ROLES.ADMIN;
   if (raw === 'STAFF') return ROLES.STAFF;
-  return ROLES.ADMIN;
+  return ROLES.VIEWER;
 }
 
 /**
@@ -87,11 +88,19 @@ export function canImportExcel(staff) {
 }
 
 /**
- * Can manage staff accounts, roles, and reset data
+ * Can manage staff accounts, footer, WhatsApp templates, backups, and reset data
  */
 export function canManageSettings(staff) {
   const role = getStaffRole(staff);
   return role === ROLES.ADMIN;
+}
+
+/**
+ * Can open the Settings tab (Admin gets full settings; Staff can only change their own password; Viewer cannot access)
+ */
+export function canAccessSettings(staff) {
+  const role = getStaffRole(staff);
+  return role === ROLES.ADMIN || role === ROLES.STAFF;
 }
 
 /**

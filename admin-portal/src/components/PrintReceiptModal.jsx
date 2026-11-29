@@ -145,7 +145,7 @@ export default function PrintReceiptModal({ record, isOpen, onClose }) {
           {/* Stamp and Date Footer */}
           <div className="flex justify-between items-end pt-2 text-[11px] text-slate-500 border-t border-slate-200">
             <div>
-              بەرواری دەرچوونی کارت: {new Date().toLocaleDateString('en-CA')}
+              بەرواری دەرچوونی کارت: {getKurdistanDate()}
             </div>
             <div className="text-center">
               <div className="w-24 h-12 border border-slate-300 rounded flex items-center justify-center text-[10px] text-slate-400">

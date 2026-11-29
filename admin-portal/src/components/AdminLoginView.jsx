@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Lock, KeyRound, ShieldAlert, CheckCircle2, User, Eye, EyeOff, AlertTriangle, Timer, Search, ShieldCheck, Zap } from 'lucide-react';
-import { subscribeToStaffAccounts, DEFAULT_STAFF, logActivity } from '../utils/cloudSync';
+import { subscribeToStaffAccounts, saveStaffAccountsToCloud, DEFAULT_STAFF, logActivity } from '../utils/cloudSync';
+import { verifyStaffPin, sanitizeStaffForSession, sanitizeStaffForCloud } from '../utils/authCrypto';
 import RoonakiLogo from './RoonakiLogo';
 
 const FAILED_ATTEMPTS_KEY = 'electricity_auth_failed_attempts';
@@ -65,35 +66,36 @@ export default function AdminLoginView({ onLoginSuccess, onGoToCitizen, onOpenSc
       return;
     }
 
-    // Match by username or by display name (case-insensitive)
-    const matchedStaff = staffList.find(s => {
+    // Match by username or by display name (case-insensitive) using SHA-256 PIN verification
+    let matchedStaff = staffList.find(s => {
       const u = String(s.username || '').trim().toLowerCase();
       const n = String(s.name || '').trim().toLowerCase();
-      const p = String(s.pin || '').trim();
-
       const userMatch = (u && u === cleanUser) || (n && n === cleanUser);
-      const passMatch = p === cleanPass;
-
-      return userMatch && passMatch;
+      return userMatch && verifyStaffPin(cleanPass, s);
     });
 
-    // Fallback legacy support if someone types admin credentials
-    const legacyPin = localStorage.getItem('electricity_portal_pin') || '075075';
-    let finalStaff = matchedStaff;
-    if (!finalStaff && (cleanUser === 'admin' || cleanUser === 'aram' || cleanUser === 'ئارام') && cleanPass === legacyPin) {
-      finalStaff = staffList[0] || { id: 'staff-1', username: 'aram', name: 'ئارام', role: 'ADMIN', title: 'بەڕێوەبەری سەرەکی' };
+    // Support 'admin' alias ONLY against the primary admin account's real hashed password (no hardcoded backdoor)
+    if (!matchedStaff && cleanUser === 'admin' && staffList[0] && verifyStaffPin(cleanPass, staffList[0])) {
+      matchedStaff = staffList[0];
     }
 
-    if (finalStaff) {
+    if (matchedStaff) {
       localStorage.removeItem(FAILED_ATTEMPTS_KEY);
       localStorage.removeItem(LOCKOUT_UNTIL_KEY);
       setAttemptsCount(0);
       setLockoutSecondsLeft(0);
       setError(false);
 
-      localStorage.setItem('electricity_active_staff', JSON.stringify(finalStaff));
-      logActivity('STATUS_CHANGE', `چوونەژوورەوەی سەرکەوتووی فەرمانبەر: (${finalStaff.name}) بە ناوی بەکارهێنەری [${finalStaff.username || finalStaff.name}]`);
-      onLoginSuccess(finalStaff);
+      // Transparently migrate any legacy plaintext PIN in Firestore to SHA-256 hash
+      if (matchedStaff.pin && !matchedStaff.pinHash) {
+        const migrated = staffList.map(sanitizeStaffForCloud).filter(Boolean);
+        saveStaffAccountsToCloud(migrated);
+      }
+
+      const safeSessionUser = sanitizeStaffForSession(matchedStaff);
+      localStorage.setItem('electricity_active_staff', JSON.stringify(safeSessionUser));
+      logActivity('STATUS_CHANGE', `چوونەژوورەوەی سەرکەوتووی فەرمانبەر: (${safeSessionUser.name}) بە ناوی بەکارهێنەری [${safeSessionUser.username || safeSessionUser.name}]`);
+      onLoginSuccess(safeSessionUser);
     } else {
       const newAttempts = attemptsCount + 1;
       setAttemptsCount(newAttempts);

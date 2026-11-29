@@ -25,7 +25,7 @@ async function syncAllDeliveries() {
   }
 
   const records = snap.data().records || [];
-  const logs = JSON.parse(fs.readFileSync('public/cloud_logs_dump.json', 'utf8'));
+  const logs = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_logs_dump.json', 'utf8'));
 
   const recordsMap = new Map();
   records.forEach(r => recordsMap.set(String(r.fileNumber), { ...r }));
@@ -72,7 +72,7 @@ async function syncAllDeliveries() {
     updatedAt: new Date().toISOString()
   });
 
-  fs.writeFileSync('public/final_restored_records.json', JSON.stringify(updatedRecords, null, 2));
+  fs.writeFileSync('backups/legacy_dumps/final_restored_records.json', JSON.stringify(updatedRecords, null, 2));
   console.log('\n🎉 Successfully updated all delivered files in Firestore!');
 }
 

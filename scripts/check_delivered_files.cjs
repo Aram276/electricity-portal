@@ -1,6 +1,6 @@
 const fs = require('fs');
-const logs = JSON.parse(fs.readFileSync('public/cloud_logs_dump.json', 'utf8'));
-const currentRecords = JSON.parse(fs.readFileSync('public/final_restored_records.json', 'utf8'));
+const logs = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_logs_dump.json', 'utf8'));
+const currentRecords = JSON.parse(fs.readFileSync('backups/legacy_dumps/final_restored_records.json', 'utf8'));
 
 console.log('=== CHECKING DELIVERED / پێدراوەتەوە FILES ===');
 

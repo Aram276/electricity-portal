@@ -1,20 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import Navbar from './components/Navbar';
 import CitizenSearch from './components/CitizenSearch';
 import Footer from './components/Footer';
 import ScrollNavigator from './components/ScrollNavigator';
-import PrintReceiptModal from './components/PrintReceiptModal';
 import CustomElectricCursor from './components/CustomElectricCursor';
 import AntigravityBackground from './components/AntigravityBackground';
 import ErrorBoundary from './components/ErrorBoundary';
 import { subscribeToCloudRecords } from './utils/cloudSync';
 import { getStoredRecords } from './utils/storage';
-import { INITIAL_RECORDS } from './data/initialData';
+
+const PrintReceiptModal = lazy(() => import('./components/PrintReceiptModal'));
 
 export default function App() {
-  const [records, setRecords] = useState(() => {
-    return getStoredRecords();
-  });
+  const [records, setRecords] = useState(() => getStoredRecords());
   const [printModalRecord, setPrintModalRecord] = useState(null);
 
   const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -23,9 +21,9 @@ export default function App() {
   });
 
   useEffect(() => {
-    // Live Cloud Subscription to Firebase Firestore
+    // Live read-only cloud subscription to Firebase Firestore (allow empty array cleanly)
     const unsubscribe = subscribeToCloudRecords((cloudRecords) => {
-      if (cloudRecords && cloudRecords.length > 0) {
+      if (Array.isArray(cloudRecords)) {
         setRecords(cloudRecords);
       }
     });
@@ -97,13 +95,17 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
-      {/* Royal Printable Receipt Modal */}
-      <PrintReceiptModal
-        isOpen={Boolean(printModalRecord)}
-        onClose={() => setPrintModalRecord(null)}
-        record={printModalRecord}
-        language={language}
-      />
+      {/* Lazy-mounted Printable Receipt Modal */}
+      {Boolean(printModalRecord) && (
+        <Suspense fallback={null}>
+          <PrintReceiptModal
+            isOpen={Boolean(printModalRecord)}
+            onClose={() => setPrintModalRecord(null)}
+            record={printModalRecord}
+            language={language}
+          />
+        </Suspense>
+      )}
 
       {/* Floating Scroll Navigator (Top / Bottom) */}
       <ScrollNavigator />

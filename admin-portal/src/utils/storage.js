@@ -1,62 +1,26 @@
-import { INITIAL_RECORDS } from '../data/initialData';
 import { getKurdistanDateTime, toLatinDigits } from './dateUtils';
 
 const STORAGE_KEY = 'electricity_portal_records_v2_real';
 const SPECIAL_STORAGE_KEY = 'electricity_portal_special_records_v1';
 const ADMIN_KEY = 'electricity_portal_admin_session';
+const TRASH_STORAGE_KEY = 'electricity_portal_trash_records_v1';
 
 /**
- * Get stored special records from dedicated local storage key
+ * Lazy-load bundled fallback records ONLY when explicitly requested (e.g. factory reset or offline cold start).
+ * Avoids bundling 1.12 MB of static JSON into the initial JS payload.
  */
-export function getStoredSpecialRecords() {
+export async function loadInitialRecordsFallback() {
   try {
-    const data = localStorage.getItem(SPECIAL_STORAGE_KEY);
-    const parsed = data ? JSON.parse(data) : [];
-    const trash = getStoredTrash();
-    const trashFiles = new Set(trash.map(t => String(t.fileNumber || '').trim()).filter(Boolean));
-    const trashIds = new Set(trash.map(t => String(t.id || '').trim()).filter(Boolean));
-
-    const initialSpecials = INITIAL_RECORDS.filter(r => {
-      if (!r || r.isSpecial !== true || r.isDeleted) return false;
-      const f = String(r.fileNumber || '').trim();
-      const id = String(r.id || '').trim();
-      if (f && trashFiles.has(f)) return false;
-      if (id && trashIds.has(id)) return false;
-      return true;
-    });
-
-    const map = new Map();
-    initialSpecials.forEach(r => map.set(String(r.fileNumber || r.id).trim(), r));
-    if (Array.isArray(parsed)) {
-      parsed.forEach(r => {
-        if (!r || r.isDeleted) return;
-        const f = String(r.fileNumber || '').trim();
-        const id = String(r.id || '').trim();
-        if (f && trashFiles.has(f)) return false;
-        if (id && trashIds.has(id)) return false;
-        map.set(String(r.fileNumber || r.id).trim(), r);
-      });
-    }
-    return Array.from(map.values());
+    const mod = await import('../data/initialData');
+    return Array.isArray(mod.INITIAL_RECORDS) ? deduplicateRecords(mod.INITIAL_RECORDS) : [];
   } catch (e) {
-    return INITIAL_RECORDS.filter(r => r && r.isSpecial === true);
+    console.warn('Could not load initial fallback records:', e);
+    return [];
   }
 }
 
 /**
- * Save special records directly to dedicated local storage key
- */
-export function saveSpecialRecords(specialRecords) {
-  try {
-    const list = Array.isArray(specialRecords) ? specialRecords : [];
-    localStorage.setItem(SPECIAL_STORAGE_KEY, JSON.stringify(list));
-  } catch (e) {
-    console.warn('Failed to save special records to storage:', e);
-  }
-}
-
-/**
- * Check if a file number is a real, assigned numeric file number.
+ * Check if a file number is a real, assigned numeric/alphanumeric file number.
  * Returns false for placeholder strings like 'نیە', 'نادیار', '-', '0', empty strings, etc.
  */
 export function isValidRealFile(fileNum) {
@@ -68,8 +32,50 @@ export function isValidRealFile(fileNum) {
     return false;
   }
   const parsed = parseInt(latin, 10);
-  if (!isNaN(parsed) && parsed === 0) return false;
+  if (!isNaN(parsed) && parsed === 0 && /^[0]+$/.test(latin)) return false;
   return true;
+}
+
+/**
+ * Compute a stable canonical key for any record (separating regular vs special).
+ */
+export function getCanonicalRecordKey(r) {
+  if (!r) return null;
+  const isSpecial = Boolean(r.isSpecial);
+  const prefix = isSpecial ? 'sp_' : 'reg_';
+  const fileStr = toLatinDigits(String(r.fileNumber || '')).trim();
+  if (isValidRealFile(fileStr)) return prefix + 'file_' + fileStr;
+  const idStr = String(r.id || '').trim();
+  if (idStr) return prefix + 'id_' + idStr;
+  return null;
+}
+
+/**
+ * Get stored special records from dedicated local storage key (NEVER resurrects deleted items from INITIAL_RECORDS).
+ */
+export function getStoredSpecialRecords() {
+  try {
+    const data = localStorage.getItem(SPECIAL_STORAGE_KEY);
+    const parsed = data ? JSON.parse(data) : [];
+    if (!Array.isArray(parsed)) return [];
+    const trash = getStoredTrash();
+    const trashIds = new Set(trash.map(t => String(t?.id || '').trim()).filter(Boolean));
+    return parsed.filter(r => r && !r.isDeleted && !trashIds.has(String(r.id || '').trim()));
+  } catch (e) {
+    return [];
+  }
+}
+
+/**
+ * Save special records directly to dedicated local storage key.
+ */
+export function saveSpecialRecords(specialRecords) {
+  try {
+    const list = Array.isArray(specialRecords) ? specialRecords : [];
+    localStorage.setItem(SPECIAL_STORAGE_KEY, JSON.stringify(list));
+  } catch (e) {
+    console.warn('Failed to save special records to storage:', e);
+  }
 }
 
 /**
@@ -79,9 +85,19 @@ export function isValidRealFile(fileNum) {
 export function deduplicateRecords(records) {
   if (!Array.isArray(records)) records = [];
 
-  const regularMap = new Map(); // key -> record
-  const specialMap = new Map(); // key -> record
+  const regularMap = new Map();
+  const specialMap = new Map();
   const seenIds = new Set();
+
+  const getRecTime = (item) => {
+    if (!item) return 0;
+    if (typeof item.updatedAt === 'number') return item.updatedAt;
+    if (item.updatedAt) {
+      const parsed = Date.parse(item.updatedAt);
+      if (!isNaN(parsed)) return parsed;
+    }
+    return 0;
+  };
 
   for (const raw of records) {
     if (!raw || raw.isDeleted) continue;
@@ -91,91 +107,38 @@ export function deduplicateRecords(records) {
     const r = { ...raw, fileNumber: fileStr || raw.fileNumber };
     const isSpecial = Boolean(r.isSpecial);
 
-    const getRecTime = (item) => {
-      if (!item) return 0;
-      if (typeof item.updatedAt === 'number') return item.updatedAt;
-      if (item.updatedAt) {
-        const parsed = Date.parse(item.updatedAt);
-        if (!isNaN(parsed)) return parsed;
-      }
-      return 0;
-    };
-
+    const targetMap = isSpecial ? specialMap : regularMap;
     if (isSpecial) {
       if (!r.id || r.id.startsWith('rec-')) {
         r.id = 'sp-' + (r.id ? r.id : (Date.now() + '-' + Math.random().toString(36).slice(2, 7)));
       }
-      // Only group by fileNumber if it is an actual assigned file number!
-      // Otherwise isolate by record ID so citizens without file numbers never collide or vanish!
-      const key = isRealFile ? ('f_' + fileStr) : ('id_' + (r.id || Math.random()));
-      if (!specialMap.has(key)) {
-        specialMap.set(key, r);
-      } else {
-        const existing = specialMap.get(key);
-        const tExist = getRecTime(existing);
-        const tNew = getRecTime(r);
-        // If incoming record is newer or same timestamp, it takes precedence
-        if (tNew >= tExist) {
-          const merged = { ...existing, ...r };
-          if (r.status === 'IN_PROGRESS') {
-            merged.deliveredDate = null;
-            merged.completionDate = null;
-            merged.receiverName = '';
-            merged.deliveredBy = '';
-          }
-          specialMap.set(key, merged);
-        } else {
-          const merged = { ...r, ...existing };
-          if (existing.status === 'IN_PROGRESS') {
-            merged.deliveredDate = null;
-            merged.completionDate = null;
-            merged.receiverName = '';
-            merged.deliveredBy = '';
-          }
-          specialMap.set(key, merged);
-        }
-      }
+    } else if (!r.id) {
+      r.id = 'rec-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+    }
+
+    const key = isRealFile ? ('f_' + fileStr) : ('id_' + (r.id || Math.random()));
+    if (!targetMap.has(key)) {
+      targetMap.set(key, r);
     } else {
-      if (!r.id) {
-        r.id = 'rec-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+      const existing = targetMap.get(key);
+      const tExist = getRecTime(existing);
+      const tNew = getRecTime(r);
+      const winner = tNew >= tExist ? r : existing;
+      const loser = tNew >= tExist ? existing : r;
+      const merged = { ...loser, ...winner };
+      if (winner.status === 'IN_PROGRESS') {
+        merged.deliveredDate = null;
+        merged.completionDate = null;
+        merged.receiverName = '';
+        merged.deliveredBy = '';
       }
-      // Only group by fileNumber if it is an actual assigned file number!
-      const key = isRealFile ? ('f_' + fileStr) : ('id_' + (r.id || Math.random()));
-      if (!regularMap.has(key)) {
-        regularMap.set(key, r);
-      } else {
-        const existing = regularMap.get(key);
-        const tExist = getRecTime(existing);
-        const tNew = getRecTime(r);
-        // If incoming record is newer or same timestamp, it takes precedence
-        if (tNew >= tExist) {
-          const merged = { ...existing, ...r };
-          if (r.status === 'IN_PROGRESS') {
-            merged.deliveredDate = null;
-            merged.completionDate = null;
-            merged.receiverName = '';
-            merged.deliveredBy = '';
-          }
-          regularMap.set(key, merged);
-        } else {
-          const merged = { ...r, ...existing };
-          if (existing.status === 'IN_PROGRESS') {
-            merged.deliveredDate = null;
-            merged.completionDate = null;
-            merged.receiverName = '';
-            merged.deliveredBy = '';
-          }
-          regularMap.set(key, merged);
-        }
-      }
+      targetMap.set(key, merged);
     }
   }
 
-  // Combine both regular and special records
   const allRecords = [...regularMap.values(), ...specialMap.values()];
-
-  // Ensure unique IDs across all records
   const finalRecords = [];
+
   for (const r of allRecords) {
     let id = String(r.id || '').trim();
     if (!id || seenIds.has(id)) {
@@ -197,30 +160,19 @@ export function deduplicateRecords(records) {
   });
 }
 
+/**
+ * Read cached records from localStorage ONLY (NEVER re-injects INITIAL_RECORDS over deleted items).
+ */
 export function getStoredRecords() {
   try {
     const data = localStorage.getItem(STORAGE_KEY);
-    if (!data) {
-      const initial = deduplicateRecords(INITIAL_RECORDS);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
-      return initial;
-    }
+    if (!data) return [];
     const parsed = JSON.parse(data);
-    if (!parsed || !parsed.length) {
-      const initial = deduplicateRecords(INITIAL_RECORDS);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
-      return initial;
-    }
-    // If INITIAL_RECORDS has more records than local storage (e.g. codebase updated with records up to 1400)
-    if (Array.isArray(INITIAL_RECORDS) && INITIAL_RECORDS.length > parsed.length) {
-      const mergedWithInitial = deduplicateRecords([...INITIAL_RECORDS, ...parsed]);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(mergedWithInitial));
-      return mergedWithInitial;
-    }
+    if (!Array.isArray(parsed)) return [];
     return deduplicateRecords(parsed);
   } catch (error) {
-    console.error('Failed to load from storage, using fallback:', error);
-    return deduplicateRecords(INITIAL_RECORDS);
+    console.error('Failed to load records from localStorage:', error);
+    return [];
   }
 }
 
@@ -228,8 +180,7 @@ export function saveRecords(records) {
   try {
     const cleaned = deduplicateRecords(records);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
-    
-    // Automatically persist all special records to dedicated key
+
     const specials = cleaned.filter(r => r && r.isSpecial === true);
     localStorage.setItem(SPECIAL_STORAGE_KEY, JSON.stringify(specials));
   } catch (error) {
@@ -237,17 +188,21 @@ export function saveRecords(records) {
   }
 }
 
-export function resetToDemoRecords() {
-  const initial = deduplicateRecords(INITIAL_RECORDS);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+export async function resetToDemoRecords() {
+  const initial = await loadInitialRecordsFallback();
+  saveRecords(initial);
   return initial;
 }
 
-export function markAsDelivered(recordId, receiverName = '', customDate = null, isKycDone = true, nationalId = '') {
+export function markAsDelivered(recordId, receiverName = '', customDate = null, kycStatusOrBool = 'DONE_BY_US', nationalId = '') {
   const records = getStoredRecords();
   const now = customDate || getKurdistanDateTime(false);
   const nowTs = Date.now();
-  
+  const resolvedKyc = typeof kycStatusOrBool === 'string'
+    ? kycStatusOrBool
+    : (kycStatusOrBool ? 'DONE_BY_US' : 'PENDING');
+  const isKycDone = resolvedKyc === 'DONE_BY_US' || resolvedKyc === 'PRE_VERIFIED';
+
   const updated = records.map(r => {
     if (r.id === recordId) {
       return {
@@ -255,8 +210,9 @@ export function markAsDelivered(recordId, receiverName = '', customDate = null, 
         status: 'DELIVERED',
         deliveredDate: now,
         receiverName: receiverName || (r.hasRealName ? r.citizenName : 'هاوبەشی کارەبا'),
-        isKycDone: isKycDone ?? true,
-        kycStatus: isKycDone ? 'DONE' : 'PENDING',
+        isKycDone,
+        kycStatus: resolvedKyc,
+        kycType: resolvedKyc,
         nationalId: nationalId || r.nationalId || '',
         updatedAt: nowTs,
         notes: (r.notes ? r.notes + ' | ' : '') + `تەسلیم کرایەوە لە [${now}]`
@@ -269,8 +225,6 @@ export function markAsDelivered(recordId, receiverName = '', customDate = null, 
   saveRecords(cleaned);
   return cleaned;
 }
-
-const TRASH_STORAGE_KEY = 'electricity_portal_trash_records_v1';
 
 export function getStoredTrash() {
   try {
@@ -286,7 +240,7 @@ export function getStoredTrash() {
 
 export function saveTrash(trashRecords) {
   try {
-    localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(trashRecords || []));
+    localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(Array.isArray(trashRecords) ? trashRecords : []));
   } catch (error) {
     console.error('Failed to save trash to storage:', error);
   }
@@ -294,10 +248,11 @@ export function saveTrash(trashRecords) {
 
 export function isAdminAuthenticated() {
   try {
+    const loggedOut = localStorage.getItem('electricity_portal_admin_logged_out') === 'true';
+    if (loggedOut) return false;
     return (
-      sessionStorage.getItem(ADMIN_KEY) === 'true' || 
-      localStorage.getItem(ADMIN_KEY) === 'true' || 
-      Boolean(localStorage.getItem('electricity_active_staff'))
+      Boolean(localStorage.getItem('electricity_active_staff')) &&
+      (sessionStorage.getItem(ADMIN_KEY) === 'true' || localStorage.getItem(ADMIN_KEY) === 'true')
     );
   } catch (e) {
     return false;
@@ -316,4 +271,3 @@ export function setAdminAuthenticated(val) {
     }
   } catch (e) {}
 }
-

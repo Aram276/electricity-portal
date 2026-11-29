@@ -25,9 +25,17 @@ import {
 import { STATUS_CONFIG, KYC_CONFIG, getRecordKYC } from '../constants/status';
 import { getKurdistanDate, toLatinDigits } from '../utils/dateUtils';
 
-export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord }) {
+export default function DailyIntake({
+  records = [],
+  onSaveRecord,
+  onDeleteRecord,
+  allowCreate = true,
+  allowEdit = true,
+  allowDelete = true
+}) {
   const todayStr = getKurdistanDate();
   const accountInputRef = useRef(null);
+  const userEditedFileNumRef = useRef(false);
   const [editingItem, setEditingItem] = useState(null); // { id, fields... }
   const [successAlert, setSuccessAlert] = useState(null);
 
@@ -57,14 +65,11 @@ export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord
     specialNote: ''
   });
 
-  // Sync initial fileNumber when records first load
+  // Keep fileNumber synced with nextFileNumber until the user manually types a custom number
   useEffect(() => {
-    setFormData(prev => {
-      if (!prev.fileNumber || prev.fileNumber === '934' || prev.fileNumber === '976') {
-        return { ...prev, fileNumber: nextFileNumber };
-      }
-      return prev;
-    });
+    if (!userEditedFileNumRef.current) {
+      setFormData(prev => ({ ...prev, fileNumber: nextFileNumber }));
+    }
   }, [nextFileNumber]);
 
   // Intelligent Duplicate Detection & Previous File Lookup (Realtime - regular records only)
@@ -118,7 +123,7 @@ export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord
   }, [records, todayStr]);
 
   const handleEditSave = () => {
-    if (!editingItem) return;
+    if (!allowEdit || !editingItem) return;
     const isDone = editingItem.kycStatus === 'DONE_BY_US' || editingItem.kycStatus === 'PRE_VERIFIED';
     const updated = {
       ...editingItem,
@@ -133,6 +138,7 @@ export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (!allowCreate) return;
     const cleanAccount = toLatinDigits(formData.accountNumber || '').trim();
     const cleanPhone = toLatinDigits(formData.phoneNumber || '').trim();
     const cleanName = (formData.citizenName || '').trim();
@@ -143,7 +149,7 @@ export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord
     const isKyc = formData.kycStatus === 'DONE_BY_US' || formData.kycStatus === 'PRE_VERIFIED' || isDone;
 
     const newRecord = {
-      id: 'rec-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+      id: (formData.isSpecial ? 'sp-' : 'rec-') + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
       fileNumber: cleanFileNum,
       fileType: formData.fileType || 'YELLOW_FOLDER',
       accountNumber: cleanAccount || 'نیە',
@@ -178,9 +184,10 @@ export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord
     setSuccessAlert(`فایلی ژمارە (${cleanFileNum}) بە ناوی [${hasRealName ? cleanName : 'هاوبەشی کارەبا'}] ${formData.isSpecial ? '⭐ وەک دۆسیەی تایبەت' : ''} بە سەرکەوتوویی تۆمار کرا! ✅`);
     setTimeout(() => setSuccessAlert(null), 3500);
 
-    // Calculate next file number for next entry
+    // Only increment regular sequence when adding a regular file; reset manual edit flag
+    userEditedFileNumRef.current = false;
     const currentNumInt = parseInt(cleanFileNum, 10);
-    const nextNum = !isNaN(currentNumInt) ? String(currentNumInt + 1) : nextFileNumber;
+    const nextNum = (!formData.isSpecial && !isNaN(currentNumInt)) ? String(currentNumInt + 1) : nextFileNumber;
 
     setFormData({
       fileNumber: nextNum,
@@ -359,7 +366,10 @@ export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord
                   type="text"
                   required
                   value={formData.fileNumber}
-                  onChange={(e) => setFormData({ ...formData, fileNumber: toLatinDigits(e.target.value) })}
+                  onChange={(e) => {
+                    userEditedFileNumRef.current = true;
+                    setFormData({ ...formData, fileNumber: toLatinDigits(e.target.value) });
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-amber-700 dark:text-amber-300 font-mono font-bold text-base focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -595,37 +605,41 @@ export default function DailyIntake({ records = [], onSaveRecord, onDeleteRecord
                       {/* Action Buttons */}
                       <div className="flex items-center gap-1 shrink-0">
                         {/* Edit toggle */}
-                        <button
-                          type="button"
-                          onClick={() => setEditingItem(
-                            editingItem?.id === item.id ? null : { ...item, kycStatus: itemKyc }
-                          )}
-                          title="دەستکاریکردن"
-                          className={`p-2 rounded-xl border transition-all ${
-                            editingItem?.id === item.id
-                              ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md'
-                              : 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 hover:border-emerald-400'
-                          }`}
-                        >
-                          {editingItem?.id === item.id
-                            ? <X className="w-4 h-4" />
-                            : <Edit className="w-4 h-4" />}
-                        </button>
+                        {allowEdit && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingItem(
+                              editingItem?.id === item.id ? null : { ...item, kycStatus: itemKyc }
+                            )}
+                            title="دەستکاریکردن"
+                            className={`p-2 rounded-xl border transition-all ${
+                              editingItem?.id === item.id
+                                ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md'
+                                : 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 hover:border-emerald-400'
+                            }`}
+                          >
+                            {editingItem?.id === item.id
+                              ? <X className="w-4 h-4" />
+                              : <Edit className="w-4 h-4" />}
+                          </button>
+                        )}
 
                         {/* Delete */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(`ئایا دڵنیایت لە سڕینەوەی فایلی #${item.fileNumber}؟`)) {
-                              if (onDeleteRecord) onDeleteRecord(item.id);
-                              if (editingItem?.id === item.id) setEditingItem(null);
-                            }
-                          }}
-                          title="سڕینەوە"
-                          className="p-2 rounded-xl bg-white dark:bg-slate-900 text-rose-500 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:border-rose-400 transition-all"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {allowDelete && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`ئایا دڵنیایت لە سڕینەوەی فایلی #${item.fileNumber}؟`)) {
+                                if (onDeleteRecord) onDeleteRecord(item.id);
+                                if (editingItem?.id === item.id) setEditingItem(null);
+                              }
+                            }}
+                            title="سڕینەوە"
+                            className="p-2 rounded-xl bg-white dark:bg-slate-900 text-rose-500 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:border-rose-400 transition-all"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
 

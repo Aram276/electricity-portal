@@ -1,6 +1,6 @@
 const fs = require('fs');
-const records = JSON.parse(fs.readFileSync('public/cloud_records_dump.json', 'utf8'));
-const logs = JSON.parse(fs.readFileSync('public/cloud_logs_dump.json', 'utf8'));
+const records = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_records_dump.json', 'utf8'));
+const logs = JSON.parse(fs.readFileSync('backups/legacy_dumps/cloud_logs_dump.json', 'utf8'));
 
 console.log('--- RECENT ACTIVITY LOGS ---');
 logs.slice(0, 30).forEach(l => {

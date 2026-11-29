@@ -105,6 +105,18 @@ export default function FastCheckoutModal({ isOpen, onClose, records = [], onDel
     }
   }, [isOpen]);
 
+  // Close modal on Escape key
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   // Compute matched candidates from records (prioritizing exact matches)
   const candidates = useMemo(() => {
     const raw = (query || '').trim();
@@ -201,6 +213,9 @@ export default function FastCheckoutModal({ isOpen, onClose, records = [], onDel
     const staffName = activeStaff?.name ? `${activeStaff.name}` : 'کارمەندی ژووری ١٩';
 
     if (onDeliverRecord) {
+      const resolvedKyc = (target.kycStatus === 'PRE_VERIFIED' || target.kycType === 'PRE_VERIFIED')
+        ? 'PRE_VERIFIED'
+        : 'DONE_BY_US';
       onDeliverRecord(target.id, {
         status: 'DELIVERED',
         deliveredDate: nowTime,
@@ -208,7 +223,8 @@ export default function FastCheckoutModal({ isOpen, onClose, records = [], onDel
         handledBy: staffName,
         deliveredBy: staffName,
         isKycDone: true,
-        kycStatus: 'DONE_BY_US',
+        kycStatus: resolvedKyc,
+        kycType: resolvedKyc,
         updatedAt: Date.now()
       });
     }

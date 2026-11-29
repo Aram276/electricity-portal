@@ -183,10 +183,12 @@ export default function SpecialFilesTab({
   records = [],
   activeStaff,
   onSaveRecord,
+  onBatchEditRecords,
   onOpenEditModal,
   onOpenDeliveryModal,
   onOpenPrintModal,
   onDeleteRecord,
+  allowCreate = true,
   allowEdit = true,
   allowDeliver = true,
   allowDelete = true
@@ -196,7 +198,7 @@ export default function SpecialFilesTab({
   
   // View states
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
-  const [isFormOpen, setIsFormOpen] = useState(true);
+  const [isFormOpen, setIsFormOpen] = useState(Boolean(allowCreate));
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
@@ -244,6 +246,7 @@ export default function SpecialFilesTab({
   // Handle Form Submission (Adding New Special File)
   const handleCreateSpecialRecord = (e) => {
     e.preventDefault();
+    if (!allowCreate) return;
     const cleanFileNum = toLatinDigits(formData.fileNumber || '').trim() || nextSpecialNumber;
     const cleanName = (formData.citizenName || '').trim();
     const cleanAccount = toLatinDigits(formData.accountNumber || '').trim();
@@ -305,7 +308,7 @@ export default function SpecialFilesTab({
   // Edit Special Record Handler
   const handleSaveEdit = (e) => {
     e.preventDefault();
-    if (!editingRecord || !onSaveRecord) return;
+    if (!allowEdit || !editingRecord || !onSaveRecord) return;
     onSaveRecord({
       ...editingRecord,
       isSpecial: true
@@ -378,7 +381,7 @@ export default function SpecialFilesTab({
 
   // Remove single record from special
   const handleRemoveFromSpecial = (record) => {
-    if (!onSaveRecord) return;
+    if (!allowEdit || !onSaveRecord) return;
     if (confirm(`ئایا دڵنیایت لە لابردنی فایلی #${record.fileNumber} لە لیستی دۆسیە تایبەتەکان؟`)) {
       onSaveRecord({
         ...record,
@@ -393,6 +396,7 @@ export default function SpecialFilesTab({
 
   // Delete Special Record
   const handleDeleteSpecial = (record) => {
+    if (!allowDelete) return;
     if (confirm(`ئایا دڵنیایت لە سڕینەوەی ئەم دۆسیە تایبەتە (فایلی #${record.fileNumber})؟`)) {
       if (onDeleteRecord) {
         onDeleteRecord(record.id);
@@ -404,7 +408,7 @@ export default function SpecialFilesTab({
 
   // Quick Status Toggle
   const handleQuickStatus = (record, newStatus) => {
-    if (!onSaveRecord) return;
+    if (!allowEdit || !onSaveRecord) return;
     const nowTime = getKurdistanDateTime(false);
     const updates = {
       status: newStatus,
@@ -414,23 +418,33 @@ export default function SpecialFilesTab({
     onSaveRecord({ ...record, ...updates }, record.id);
   };
 
-  // Batch Remove from Special
+  // Batch Remove from Special (single atomic batch write instead of N sequential writes)
   const handleBatchRemoveSpecial = () => {
-    if (!selectedIds.length || !onSaveRecord) return;
+    if (!allowEdit || !selectedIds.length) return;
     if (confirm(`ئایا دڵنیایت لە لابردنی ${selectedIds.length} فایل لە بەشی تایبەت؟`)) {
-      selectedIds.forEach(id => {
-        const rec = records.find(r => r.id === id);
-        if (rec) {
-          onSaveRecord({
-            ...rec,
-            isSpecial: false,
-            isExclusiveSpecial: false,
-            specialCategory: null,
-            specialNote: '',
-            specialDate: null
-          }, rec.id);
-        }
-      });
+      if (onBatchEditRecords) {
+        onBatchEditRecords(selectedIds, {
+          isSpecial: false,
+          isExclusiveSpecial: false,
+          specialCategory: null,
+          specialNote: '',
+          specialDate: null
+        });
+      } else if (onSaveRecord) {
+        selectedIds.forEach(id => {
+          const rec = records.find(r => r.id === id);
+          if (rec) {
+            onSaveRecord({
+              ...rec,
+              isSpecial: false,
+              isExclusiveSpecial: false,
+              specialCategory: null,
+              specialNote: '',
+              specialDate: null
+            }, rec.id);
+          }
+        });
+      }
       setSelectedIds([]);
     }
   };
@@ -471,15 +485,17 @@ export default function SpecialFilesTab({
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setIsFormOpen(prev => !prev)}
-              className="px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-amber-500/30 transition-all active:scale-95 border border-amber-400/60 cursor-pointer electric-btn"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{isFormOpen ? 'داخستنی فۆڕمی داخڵکردن' : 'داخڵکردنی فایلی نوێ +'}</span>
-              {isFormOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
+            {allowCreate && (
+              <button
+                type="button"
+                onClick={() => setIsFormOpen(prev => !prev)}
+                className="px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-amber-500/30 transition-all active:scale-95 border border-amber-400/60 cursor-pointer electric-btn"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isFormOpen ? 'داخستنی فۆڕمی داخڵکردن' : 'داخڵکردنی فایلی نوێ +'}</span>
+                {isFormOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+            )}
 
             <button
               type="button"
@@ -503,7 +519,7 @@ export default function SpecialFilesTab({
       )}
 
       {/* ── DEDICATED DIRECT SPECIAL INTAKE FORM (فۆڕمی داخڵکردنی فایلی تایبەت) ── */}
-      {isFormOpen && (
+      {allowCreate && isFormOpen && (
         <div className="p-5 sm:p-7 rounded-3xl bg-gradient-to-br from-amber-500/10 via-white dark:via-slate-900 to-amber-600/10 border-2 border-amber-500/50 shadow-2xl space-y-5 animate-fadeIn">
           <div className="flex items-center justify-between border-b border-amber-500/30 pb-3.5">
             <div className="flex items-center gap-2.5">
@@ -900,14 +916,16 @@ export default function SpecialFilesTab({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={handleBatchRemoveSpecial}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
-            >
-              <Star className="w-3.5 h-3.5" />
-              <span>لابردن لە بەشی تایبەت</span>
-            </button>
+            {allowEdit && (
+              <button
+                type="button"
+                onClick={handleBatchRemoveSpecial}
+                className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+              >
+                <Star className="w-3.5 h-3.5" />
+                <span>لابردن لە بەشی تایبەت</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -984,15 +1002,21 @@ export default function SpecialFilesTab({
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <select
-                        value={record.status}
-                        onChange={(e) => handleQuickStatus(record, e.target.value)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-black border ${status.badgeClass} bg-white dark:bg-slate-900 cursor-pointer focus:outline-none`}
-                      >
-                        <option value="IN_PROGRESS">🟡 لە کاردایە</option>
-                        <option value="COMPLETED">🟢 وەرگیراوەتەوە</option>
-                        <option value="DELIVERED">🔵 تەسلیمکراوە</option>
-                      </select>
+                      {allowEdit ? (
+                        <select
+                          value={record.status}
+                          onChange={(e) => handleQuickStatus(record, e.target.value)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-black border ${status.badgeClass} bg-white dark:bg-slate-900 cursor-pointer focus:outline-none`}
+                        >
+                          <option value="IN_PROGRESS">🟡 لە کاردایە</option>
+                          <option value="COMPLETED">🟢 وەرگیراوەتەوە</option>
+                          <option value="DELIVERED">🔵 تەسلیمکراوە</option>
+                        </select>
+                      ) : (
+                        <span className={`px-2.5 py-1 rounded-full text-xs font-black border ${status.badgeClass}`}>
+                          {status.label}
+                        </span>
+                      )}
 
                       {record.fileType === 'YELLOW_FOLDER' ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40">
@@ -1074,13 +1098,15 @@ export default function SpecialFilesTab({
                         <Tag className="w-3.5 h-3.5 text-amber-600" />
                         <span>تێبینی و هۆکاری تایبەتکردن:</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setEditingRecord(record)}
-                        className="text-[10px] text-amber-700 dark:text-amber-400 underline hover:text-amber-900 font-bold cursor-pointer"
-                      >
-                        دەستکاری ✏️
-                      </button>
+                      {allowEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingRecord(record)}
+                          className="text-[10px] text-amber-700 dark:text-amber-400 underline hover:text-amber-900 font-bold cursor-pointer"
+                        >
+                          دەستکاری ✏️
+                        </button>
+                      )}
                     </div>
                     <p className="text-slate-800 dark:text-slate-200 font-medium leading-relaxed">
                       {record.specialNote || record.notes || <span className="text-slate-400 italic">هیچ تێبینییەکی تایبەت نەنووسراوە</span>}
@@ -1112,25 +1138,29 @@ export default function SpecialFilesTab({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => setEditingRecord(record)}
-                        className="p-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700 transition-colors cursor-pointer"
-                        title="دەستکاری فایل"
-                      >
-                        <Edit className="w-3.5 h-3.5" />
-                      </button>
+                      {allowEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingRecord(record)}
+                          className="p-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700 transition-colors cursor-pointer"
+                          title="دەستکاری فایل"
+                        >
+                          <Edit className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveFromSpecial(record)}
-                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold transition-colors cursor-pointer"
-                        title="لابردن لە بەشی تایبەت"
-                      >
-                        لابردن لە تایبەت
-                      </button>
+                      {allowEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFromSpecial(record)}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold transition-colors cursor-pointer"
+                          title="لابردن لە بەشی تایبەت"
+                        >
+                          لابردن لە تایبەت
+                        </button>
+                      )}
 
                       {allowDelete && (
                         <button
@@ -1223,15 +1253,21 @@ export default function SpecialFilesTab({
                         {record.fileType === 'YELLOW_FOLDER' ? '📁 زەرد' : '📄 ئەوراق'}
                       </td>
                       <td className="p-3 text-center">
-                        <select
-                          value={record.status}
-                          onChange={(e) => handleQuickStatus(record, e.target.value)}
-                          className={`px-2 py-1 rounded-lg text-xs font-black border ${status.badgeClass} bg-white dark:bg-slate-900 cursor-pointer`}
-                        >
-                          <option value="IN_PROGRESS">لە کاردایە</option>
-                          <option value="COMPLETED">وەرگیراوەتەوە</option>
-                          <option value="DELIVERED">تەسلیمکراوە</option>
-                        </select>
+                        {allowEdit ? (
+                          <select
+                            value={record.status}
+                            onChange={(e) => handleQuickStatus(record, e.target.value)}
+                            className={`px-2 py-1 rounded-lg text-xs font-black border ${status.badgeClass} bg-white dark:bg-slate-900 cursor-pointer`}
+                          >
+                            <option value="IN_PROGRESS">لە کاردایە</option>
+                            <option value="COMPLETED">وەرگیراوەتەوە</option>
+                            <option value="DELIVERED">تەسلیمکراوە</option>
+                          </select>
+                        ) : (
+                          <span className={`px-2 py-1 rounded-lg text-xs font-black border ${status.badgeClass}`}>
+                            {status.label}
+                          </span>
+                        )}
                       </td>
                       <td className="p-3 text-right text-xs text-slate-600 dark:text-slate-300">
                         {record.specialNote || record.notes || '-'}
@@ -1258,22 +1294,26 @@ export default function SpecialFilesTab({
                               <Printer className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setEditingRecord(record)}
-                            className="p-1 rounded bg-amber-500/15 text-amber-600 hover:bg-amber-500/25"
-                            title="دەستکاری"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFromSpecial(record)}
-                            className="p-1 rounded bg-slate-100 text-slate-500 hover:bg-slate-200 dark:bg-slate-800"
-                            title="لابردن لە تایبەت"
-                          >
-                            <Star className="w-3.5 h-3.5" />
-                          </button>
+                          {allowEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingRecord(record)}
+                              className="p-1 rounded bg-amber-500/15 text-amber-600 hover:bg-amber-500/25"
+                              title="دەستکاری"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {allowEdit && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFromSpecial(record)}
+                              className="p-1 rounded bg-slate-100 text-slate-500 hover:bg-slate-200 dark:bg-slate-800"
+                              title="لابردن لە تایبەت"
+                            >
+                              <Star className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {allowDelete && (
                             <button
                               type="button"
@@ -1318,7 +1358,7 @@ export default function SpecialFilesTab({
             >
               پاککردنەوەی فلتەرەکان
             </button>
-          ) : (
+          ) : allowCreate ? (
             <button
               type="button"
               onClick={() => {
@@ -1329,7 +1369,7 @@ export default function SpecialFilesTab({
             >
               داخڵکردنی یەکەمین فایلی کاک سالار +
             </button>
-          )}
+          ) : null}
         </div>
       )}
 

@@ -24,7 +24,7 @@ async function populateDeliveryLogs() {
     currentLogs = snap.data().logs;
   }
 
-  const records = JSON.parse(fs.readFileSync('public/final_restored_records.json', 'utf8'));
+  const records = JSON.parse(fs.readFileSync('backups/legacy_dumps/final_restored_records.json', 'utf8'));
   const deliveredRecords = records.filter(r => r.status === 'DELIVERED' || r.receiverName);
 
   console.log(`Total delivered records in dataset: ${deliveredRecords.length}`);
@@ -97,8 +97,8 @@ async function populateDeliveryLogs() {
     lastUpdated: new Date().toISOString()
   });
 
-  fs.writeFileSync('public/cloud_logs_dump.json', JSON.stringify(finalLogs, null, 2));
-  console.log('🎉 Successfully saved all delivery logs to Firestore and public/cloud_logs_dump.json!');
+  fs.writeFileSync('backups/legacy_dumps/cloud_logs_dump.json', JSON.stringify(finalLogs, null, 2));
+  console.log('🎉 Successfully saved all delivery logs to Firestore and backups/legacy_dumps/cloud_logs_dump.json!');
 }
 
 populateDeliveryLogs().then(() => process.exit(0)).catch(err => {

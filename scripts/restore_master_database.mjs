@@ -226,8 +226,8 @@ async function runFullRestore() {
   });
 
   // 5. Save master JSON dumps
-  fs.writeFileSync('public/cloud_records_dump.json', JSON.stringify(allMerged, null, 2), 'utf8');
-  fs.writeFileSync('public/master_records_backup.json', JSON.stringify(allMerged, null, 2), 'utf8');
+  fs.writeFileSync('backups/legacy_dumps/cloud_records_dump.json', JSON.stringify(allMerged, null, 2), 'utf8');
+  fs.writeFileSync('backups/legacy_dumps/master_records_backup.json', JSON.stringify(allMerged, null, 2), 'utf8');
 
   // 6. Update initialData.js in all 3 portals!
   const initialDataCode = 'export const INITIAL_RECORDS = ' + JSON.stringify(allMerged, null, 2) + ';\n';
