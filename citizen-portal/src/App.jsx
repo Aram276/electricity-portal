@@ -6,13 +6,15 @@ import ScrollNavigator from './components/ScrollNavigator';
 import CustomElectricCursor from './components/CustomElectricCursor';
 import AntigravityBackground from './components/AntigravityBackground';
 import ErrorBoundary from './components/ErrorBoundary';
-import { subscribeToCloudRecords } from './utils/cloudSync';
+import { subscribeToCloudRecords, subscribeToExternalTracking } from './utils/cloudSync';
 import { getStoredRecords } from './utils/storage';
+import { getStoredExternalTracking } from './utils/externalTrackingUtils';
 
 const PrintReceiptModal = lazy(() => import('./components/PrintReceiptModal'));
 
 export default function App() {
   const [records, setRecords] = useState(() => getStoredRecords());
+  const [externalRecords, setExternalRecords] = useState(() => getStoredExternalTracking().records);
   const [printModalRecord, setPrintModalRecord] = useState(null);
 
   const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -28,8 +30,16 @@ export default function App() {
       }
     });
 
+    // Live read-only subscription to isolated External Tracking (Daily Excel)
+    const unsubExternal = subscribeToExternalTracking((payload) => {
+      if (payload && Array.isArray(payload.records)) {
+        setExternalRecords(payload.records);
+      }
+    });
+
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
+      if (typeof unsubExternal === 'function') unsubExternal();
     };
   }, []);
 
@@ -96,6 +106,7 @@ export default function App() {
         <ErrorBoundary>
           <CitizenSearch
             records={records}
+            externalRecords={externalRecords}
             language={language}
             onOpenPrintModal={(record) => {
               setPrintModalRecord(record);

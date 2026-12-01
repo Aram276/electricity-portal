@@ -72,6 +72,7 @@ import {
 } from '../utils/permissions';
 
 const AnalyticsTab = lazy(() => import('./AnalyticsTab'));
+const ExternalTrackingTab = lazy(() => import('./ExternalTrackingTab'));
 
 // Ultra-Smart Kurdish fuzzy text normalizer
 function normalizeKurdishFuzzy(str) {
@@ -387,6 +388,8 @@ function RowActionsDropdown({
 export default function AdminDashboard({
   records = [],
   trashRecords = [],
+  externalRecords = [],
+  externalMeta = null,
   activeStaff,
   onOpenExcelImport,
   onOpenAddModal,
@@ -411,6 +414,10 @@ export default function AdminDashboard({
   onUpdateStatus,
   onSaveRecord,
   onResetData,
+  onSaveExternalTracking,
+  onToggleExternalStatus,
+  onClearExternalTracking,
+  onPromoteExternalToRoom19,
   isSidebarOpen: externalIsSidebarOpen,
   setIsSidebarOpen: externalSetIsSidebarOpen
 }) {
@@ -959,7 +966,26 @@ export default function AdminDashboard({
           </p>
         </div>
 
-        <div className="relative z-10 flex items-center gap-2.5">
+        <div className="relative z-10 flex items-center gap-2.5 flex-wrap">
+          {/* Quick 1-click toggle to Isolated External Tracking Tab */}
+          <button
+            type="button"
+            onClick={() => setActiveTab(prev => prev === 'external' ? 'records' : 'external')}
+            className={`px-3.5 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 border transition-all cursor-pointer shadow-md active:scale-95 ${
+              activeTab === 'external'
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-800 dark:text-cyan-300 border-cyan-500/40'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 shrink-0" />
+            <span>{activeTab === 'external' ? 'گەڕانەوە بۆ ژووری ١٩' : '📋 داتای دەرەکی (ئێکسڵی ڕۆژانە)'}</span>
+            {activeTab !== 'external' && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-black bg-cyan-500/25 text-cyan-900 dark:text-cyan-200">
+                {externalRecords.length}
+              </span>
+            )}
+          </button>
+
           {/* Active View Indicator Badge */}
           <div className="px-4 py-2.5 rounded-2xl ios-glass border border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-white text-xs font-black flex items-center gap-2.5 shadow-md">
             <span className="relative flex h-2.5 w-2.5">
@@ -968,6 +994,7 @@ export default function AdminDashboard({
             </span>
             <span>
               {activeTab === 'records' && 'گشت فایلەکان (خشتە)'}
+              {activeTab === 'external' && '📋 داتای دەرەکی (سەربەخۆ)'}
               {activeTab === 'special' && '⭐ دۆسیە تایبەتەکان (VIP)'}
               {activeTab === 'daily' && 'داخڵکردنی خێرا (ڕۆژانە)'}
               {activeTab === 'analytics' && 'ئامار و شیکاری'}
@@ -1049,6 +1076,34 @@ export default function AdminDashboard({
                   <span className={`px-2 py-0.5 rounded-full text-xs font-mono font-black ${activeTab === 'records' ? 'bg-slate-950 text-amber-400' : 'bg-amber-500/15 text-amber-800 dark:text-amber-400'
                     }`}>
                     {records.length}
+                  </span>
+                </button>
+
+                {/* Isolated External Tracking (Daily Excel) Tab Button */}
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('external'); setIsSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between p-3 rounded-2xl text-xs sm:text-sm font-black transition-all ${activeTab === 'external'
+                    ? 'bg-gradient-to-r from-cyan-600 to-sky-600 text-white shadow-lg shadow-cyan-500/30 ring-2 ring-cyan-400/70'
+                    : 'text-cyan-800 dark:text-cyan-300 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 border border-cyan-300/50 dark:border-cyan-500/25'
+                    }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div className={`p-2 rounded-xl ${activeTab === 'external' ? 'bg-slate-950/80 text-cyan-300' : 'bg-cyan-500/20 text-cyan-600 dark:text-cyan-400'}`}>
+                      <FileSpreadsheet className="w-4 h-4" />
+                    </div>
+                    <div className="text-right">
+                      <div className="flex items-center gap-1.5">
+                        <span>داتای دەرەکی (ئێکسڵی ڕۆژانە)</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${activeTab === 'external' ? 'bg-white/20 text-white' : 'bg-cyan-500/25 text-cyan-900 dark:text-cyan-200'}`}>سەربەخۆ</span>
+                      </div>
+                      <div className={`text-[10px] font-normal ${activeTab === 'external' ? 'text-cyan-100' : 'text-slate-400'}`}>
+                        تەواوبوون و پێندینگ (جیاواز لە ژووری ١٩)
+                      </div>
+                    </div>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-mono font-black ${activeTab === 'external' ? 'bg-slate-950/70 text-cyan-300' : 'bg-cyan-500/20 text-cyan-900 dark:text-cyan-300'}`}>
+                    {externalRecords.length}
                   </span>
                 </button>
 
@@ -1326,6 +1381,32 @@ export default function AdminDashboard({
 
           </div>
         </div>
+      )}
+
+      {/* View 0: 100% Isolated External Tracking (Daily Excel) Tab */}
+      {activeTab === 'external' && (
+        <Suspense fallback={
+          <div className="min-h-[40vh] flex items-center justify-center">
+            <div className="flex items-center gap-3 px-6 py-4 rounded-2xl ios-glass border border-cyan-500/30 text-xs font-black text-cyan-700 dark:text-cyan-300">
+              <div className="w-5 h-5 rounded-full border-2 border-cyan-500 border-t-transparent animate-spin" />
+              <span>بارکردنی بەشی داتای دەرەکی...</span>
+            </div>
+          </div>
+        }>
+          <ExternalTrackingTab
+            externalRecords={externalRecords}
+            externalMeta={externalMeta}
+            room19Records={records}
+            allowImport={allowImport}
+            allowCreate={allowCreate}
+            allowEdit={allowEdit}
+            allowDelete={allowDelete}
+            onSaveExternalTracking={onSaveExternalTracking}
+            onToggleExternalStatus={onToggleExternalStatus}
+            onClearExternalTracking={onClearExternalTracking}
+            onPromoteToRoom19={onPromoteExternalToRoom19}
+          />
+        </Suspense>
       )}
 
       {/* View 1: Daily Quick Intake */}

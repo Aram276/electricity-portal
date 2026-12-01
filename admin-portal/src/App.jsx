@@ -24,8 +24,12 @@ import {
   addPermanentlyDeletedRecords,
   unmarkAsDeleted,
   takeCloudBackup,
-  buildRecordKeys
+  buildRecordKeys,
+  subscribeToExternalTracking,
+  saveExternalTrackingToCloud,
+  clearExternalTrackingCloud
 } from './utils/cloudSync';
+import { getStoredExternalTracking } from './utils/externalTrackingUtils';
 import {
   canCreate,
   canEdit,
@@ -70,6 +74,8 @@ function collectKeysForRecords(list) {
 export default function App() {
   const [records, setRecords] = useState(() => deduplicateRecords(getStoredRecords()));
   const [trashRecords, setTrashRecords] = useState(() => getStoredTrash());
+  const [externalRecords, setExternalRecords] = useState(() => getStoredExternalTracking().records);
+  const [externalMeta, setExternalMeta] = useState(() => getStoredExternalTracking().meta);
   const [currentView, setCurrentView] = useState(() => {
     try {
       const path = window.location.pathname.toLowerCase();
@@ -125,6 +131,7 @@ export default function App() {
   const [isExcelOpen, setIsExcelOpen] = useState(false);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState(null);
+  const [prefillRecordData, setPrefillRecordData] = useState(null);
   const [deliveryModalRecord, setDeliveryModalRecord] = useState(null);
   const [printModalRecord, setPrintModalRecord] = useState(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -190,6 +197,14 @@ export default function App() {
       }
     });
 
+    // Live Cloud Subscription to 100% Isolated External Tracking (Daily Excel)
+    const unsubExternal = subscribeToExternalTracking((payload) => {
+      if (payload && Array.isArray(payload.records)) {
+        setExternalRecords(payload.records);
+        setExternalMeta(payload.meta || null);
+      }
+    });
+
     // Immediate local update listener
     const handleRecordsSync = (e) => {
       if (e?.detail && Array.isArray(e.detail)) {
@@ -205,6 +220,7 @@ export default function App() {
       window.removeEventListener('electricity_records_updated', handleRecordsSync);
       if (typeof unsubscribe === 'function') unsubscribe();
       if (typeof unsubTrash === 'function') unsubTrash();
+      if (typeof unsubExternal === 'function') unsubExternal();
     };
   }, []);
 
@@ -1209,6 +1225,84 @@ export default function App() {
     });
   };
 
+  // ── 100% ISOLATED EXTERNAL TRACKING (DAILY EXCEL) HANDLERS ──
+  const handleSaveExternalTracking = async (incomingRecords, options = {}) => {
+    if (!requirePermission(canImportExcel(activeStaff) || canEdit(activeStaff), 'ئەپڵۆدکردنی داتای دەرەکی')) return;
+    const staffName = getActiveStaffName();
+    const res = await saveExternalTrackingToCloud(incomingRecords, {
+      ...options,
+      uploadedBy: staffName
+    });
+    if (res && Array.isArray(res.records)) {
+      setExternalRecords(res.records);
+      setExternalMeta(res.meta || null);
+      const calledNote = options.convertedCalledCount > 0
+        ? ` (${options.convertedCalledCount} دانەی call بوونە Done)`
+        : '';
+      showToast(
+        `${res.records.length} دۆسیەی داتای دەرەکی بە سەربەخۆیی بڵاوکرایەوە${calledNote} ✅`,
+        'success'
+      );
+      logActivity(
+        'EXTERNAL_EXCEL_IMPORT',
+        `نوێکردنەوەی داتای دەرەکی سەربەخۆ: ${res.records.length} دۆسیە (${options.mode === 'merge' ? 'تێکەڵکردن' : 'جێگرتنەوەی ڕۆژانە'}) — فایل: ${options.sourceFileName || 'Excel'} (لەلایەن: ${staffName})`,
+        { count: res.records.length }
+      );
+    }
+  };
+
+  const handleToggleExternalStatus = async (extId) => {
+    if (!requirePermission(canEdit(activeStaff), 'گۆڕینی دۆخی داتای دەرەکی')) return;
+    const staffName = getActiveStaffName();
+    const updated = externalRecords.map(r => {
+      if (r.id === extId) {
+        return {
+          ...r,
+          status: r.status === 'DONE' ? 'PENDING' : 'DONE',
+          updatedAt: Date.now()
+        };
+      }
+      return r;
+    });
+    setExternalRecords(updated);
+    const res = await saveExternalTrackingToCloud(updated, {
+      mode: 'replace',
+      sourceFileName: externalMeta?.sourceFileName || 'Manual Update',
+      uploadedBy: staffName,
+      convertedCalledCount: externalMeta?.convertedCalledCount || 0
+    });
+    if (res?.meta) setExternalMeta(res.meta);
+    showToast('دۆخی دۆسیەی دەرەکی نوێکرایەوە ✅', 'info');
+  };
+
+  const handleClearExternalTracking = async () => {
+    if (!requirePermission(canDelete(activeStaff), 'بەتاڵکردنی داتای دەرەکی')) return;
+    const staffName = getActiveStaffName();
+    await clearExternalTrackingCloud(staffName);
+    setExternalRecords([]);
+    setExternalMeta(null);
+    showToast('تەنها لیستی داتای دەرەکی بەتاڵ کرایەوە (ژووری ١٩ پارێزراوە)', 'info');
+    logActivity('EXTERNAL_EXCEL_IMPORT', `بەتاڵکردنی لیستی داتای دەرەکی سەربەخۆ (لەلایەن: ${staffName})`, { count: 0 });
+  };
+
+  const handlePromoteExternalToRoom19 = (extRec) => {
+    if (!requirePermission(canCreate(activeStaff), 'داخڵکردنی دۆسیە بۆ ژووری ١٩')) return;
+    const noteParts = [];
+    if (extRec?.code) noteParts.push(`کۆدی دەرەکی: ${extRec.code}`);
+    if (extRec?.caseReason) noteParts.push(`Case: ${extRec.caseReason}`);
+    if (extRec?.note) noteParts.push(extRec.note);
+    if (extRec?.date) noteParts.push(`بەرواری دەرەکی: ${extRec.date}`);
+
+    setEditingRecord(null);
+    setPrefillRecordData({
+      accountNumber: extRec?.accountNumber || '',
+      phoneNumber: extRec?.phoneNumber || '',
+      citizenName: extRec?.citizenName || '',
+      notes: noteParts.join(' | ')
+    });
+    setIsRecordModalOpen(true);
+  };
+
   // Restore from Cloud/JSON Backup OR Reset to Demo
   const handleResetData = async (recordsToRestore) => {
     if (!requirePermission(canManageSettings(activeStaff), 'گەڕاندنەوەی باکئەپ یان فۆرماتکردنی داتا')) return;
@@ -1306,6 +1400,7 @@ export default function App() {
           <ErrorBoundary>
             <CitizenSearch
               records={records}
+              externalRecords={externalRecords}
               language={language}
               onOpenPrintModal={(rec) => setPrintModalRecord(rec)}
             />
@@ -1324,12 +1419,14 @@ export default function App() {
               <AdminDashboard
                 records={records}
                 trashRecords={trashRecords}
+                externalRecords={externalRecords}
+                externalMeta={externalMeta}
                 activeStaff={activeStaff}
                 isSidebarOpen={isSidebarOpen}
                 setIsSidebarOpen={setIsSidebarOpen}
                 onOpenExcelImport={() => setIsExcelOpen(true)}
-                onOpenAddModal={() => { setEditingRecord(null); setIsRecordModalOpen(true); }}
-                onOpenEditModal={(rec) => { setEditingRecord(rec); setIsRecordModalOpen(true); }}
+                onOpenAddModal={() => { setEditingRecord(null); setPrefillRecordData(null); setIsRecordModalOpen(true); }}
+                onOpenEditModal={(rec) => { setPrefillRecordData(null); setEditingRecord(rec); setIsRecordModalOpen(true); }}
                 onOpenDeliveryModal={(rec) => setDeliveryModalRecord(rec)}
                 onOpenPrintModal={(rec) => setPrintModalRecord(rec)}
                 onOpenScanner={() => setIsScannerOpen(true)}
@@ -1350,6 +1447,10 @@ export default function App() {
                 onUpdateStatus={handleUpdateStatus}
                 onSaveRecord={handleSaveRecord}
                 onResetData={handleResetData}
+                onSaveExternalTracking={handleSaveExternalTracking}
+                onToggleExternalStatus={handleToggleExternalStatus}
+                onClearExternalTracking={handleClearExternalTracking}
+                onPromoteExternalToRoom19={handlePromoteExternalToRoom19}
               />
             </Suspense>
           </ErrorBoundary>
@@ -1367,6 +1468,7 @@ export default function App() {
             onClose={() => setIsScannerOpen(false)}
             records={records}
             onSelectRecord={(rec) => {
+              setPrefillRecordData(null);
               setEditingRecord(rec);
               setIsRecordModalOpen(true);
               setIsScannerOpen(false);
@@ -1393,9 +1495,10 @@ export default function App() {
         <Suspense fallback={null}>
           <RecordModal
             isOpen={isRecordModalOpen}
-            onClose={() => { setIsRecordModalOpen(false); setEditingRecord(null); }}
+            onClose={() => { setIsRecordModalOpen(false); setEditingRecord(null); setPrefillRecordData(null); }}
             onSave={handleSaveRecord}
             editingRecord={editingRecord}
+            prefillData={prefillRecordData}
             records={records}
           />
         </Suspense>

@@ -32,6 +32,11 @@ import {
 } from 'lucide-react';
 import { formatKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import { getTranslation } from '../utils/translations';
+import {
+  translateExternalCase,
+  extractAccountTokens,
+  getExternalPhoneCore
+} from '../utils/externalTrackingUtils';
 import RoonakiLogo from './RoonakiLogo';
 import confetti from 'canvas-confetti';
 import HolographicTiltCard from './HolographicTiltCard';
@@ -154,12 +159,14 @@ function getSpecialCategoryLabel(categoryKey, isAr) {
   }
 }
 
-export default function CitizenSearch({ records, onOpenPrintModal, language = 'ku' }) {
+export default function CitizenSearch({ records, externalRecords = [], onOpenPrintModal, language = 'ku' }) {
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [searchMode, setSearchMode] = useState('ALL'); // 'ALL' | 'NAME' | 'FILE' | 'PHONE' | 'ID' | 'MISSING_PHONE' | 'MISSING_ID' | 'MISSING_ANY'
   const [searchResults, setSearchResults] = useState([]);
+  const [externalSearchResults, setExternalSearchResults] = useState([]);
   const [displayLimit, setDisplayLimit] = useState(25);
+  const [extDisplayLimit, setExtDisplayLimit] = useState(15);
   const [hasSearched, setHasSearched] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const inputRef = useRef(null);
@@ -213,6 +220,30 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
   const missingIdCount = useMemo(() => indexedRecords.filter(r => !r.isDeleted && r.isIdMissing).length, [indexedRecords]);
   const missingAnyCount = useMemo(() => indexedRecords.filter(r => !r.isDeleted && (r.isPhoneMissing || r.isIdMissing)).length, [indexedRecords]);
 
+  // Pre-index isolated External Tracking records (100% separate from Room 19 counts and missing lists)
+  const indexedExternalRecords = useMemo(() => {
+    const list = Array.isArray(externalRecords) ? externalRecords : [];
+    return list.map(r => {
+      if (!r || typeof r !== 'object') return null;
+      const tokens = extractAccountTokens(r.accountNumber);
+      const phoneCore = getExternalPhoneCore(r.phoneNumber);
+      const altPhoneCore = getExternalPhoneCore(r.altPhone);
+      const citizenName = String(r.citizenName || '').trim();
+      const fuzzyName = normalizeKurdishFuzzy(citizenName);
+      const compactFuzzyName = fuzzyName.replace(/\s+/g, '');
+
+      return {
+        record: r,
+        tokens,
+        accSearch: tokens.join(' '),
+        phoneCore,
+        altPhoneCore,
+        fuzzyName,
+        compactFuzzyName
+      };
+    }).filter(Boolean);
+  }, [externalRecords]);
+
   // Perform Smart Ranked Search (Super-optimized in-memory scan, <1ms)
   const executeSearch = (searchQuery, currentMode) => {
     try {
@@ -220,6 +251,7 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
       
       // If no text query: in missing modes, display all records in that category
       if (!rawQuery) {
+        setExternalSearchResults([]);
         if (currentMode === 'MISSING_PHONE') {
           setSearchResults(indexedRecords.filter(r => !r.isDeleted && r.isPhoneMissing).map(r => r.record));
           setHasSearched(true);
@@ -350,10 +382,96 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
         return numA - numB;
       });
 
-      setSearchResults(scoredMatches.map(m => m.record));
+      const finalRoom19 = scoredMatches.map(m => m.record);
+      setSearchResults(finalRoom19);
+
+      // ── ALSO SEARCH ISOLATED EXTERNAL TRACKING (only in ALL, ID, PHONE, NAME modes) ──
+      // Priority rule: If an Account Number already appeared in Room 19 results, hide the duplicate external entry!
+      const canSearchExternal =
+        indexedExternalRecords.length > 0 &&
+        (currentMode === 'ALL' || currentMode === 'ID' || currentMode === 'PHONE' || currentMode === 'NAME');
+
+      if (!canSearchExternal) {
+        setExternalSearchResults([]);
+      } else {
+        const room19MatchedTokens = new Set();
+        finalRoom19.forEach(rec => {
+          extractAccountTokens(rec?.accountNumber).forEach(tok => room19MatchedTokens.add(tok));
+        });
+
+        const extScored = [];
+        for (let i = 0; i < indexedExternalRecords.length; i++) {
+          const item = indexedExternalRecords[i];
+          if (!item) continue;
+
+          // Skip if already officially registered in Room 19 results
+          if (item.tokens.length > 0 && item.tokens.some(tok => room19MatchedTokens.has(tok))) {
+            continue;
+          }
+
+          let score = 0;
+          const allowAcc = currentMode === 'ALL' || currentMode === 'ID';
+          const allowPhone = currentMode === 'ALL' || currentMode === 'PHONE';
+          const allowName = currentMode === 'ALL' || currentMode === 'NAME';
+
+          if (allowAcc && cleanDigitsQ) {
+            if (cleanDigitsQ.length >= 6 && item.tokens.includes(cleanDigitsQ)) {
+              score = Math.max(score, 950);
+            } else if (cleanDigitsQ.length >= 5 && item.accSearch.includes(cleanDigitsQ)) {
+              score = Math.max(score, 450);
+            }
+          }
+
+          if (allowPhone && queryPhone) {
+            if (queryPhone.length >= 7) {
+              if (item.phoneCore === queryPhone || item.altPhoneCore === queryPhone) {
+                score = Math.max(score, 920);
+              } else if (
+                (item.phoneCore && item.phoneCore.endsWith(queryPhone)) ||
+                (item.altPhoneCore && item.altPhoneCore.endsWith(queryPhone))
+              ) {
+                score = Math.max(score, 880);
+              }
+            } else if (queryPhone.length >= 4) {
+              if (
+                (item.phoneCore && item.phoneCore.includes(queryPhone)) ||
+                (item.altPhoneCore && item.altPhoneCore.includes(queryPhone))
+              ) {
+                score = Math.max(score, 420);
+              }
+            }
+          }
+
+          if (allowName && fuzzyQ && fuzzyQ.length >= 2 && item.fuzzyName) {
+            if (item.fuzzyName === fuzzyQ || item.compactFuzzyName === compactFuzzyQ) {
+              score = Math.max(score, 850);
+            } else if (queryWords.length > 0 && queryWords.every(w => item.fuzzyName.includes(w))) {
+              score = Math.max(score, 720);
+            } else if (item.fuzzyName.includes(fuzzyQ) || item.compactFuzzyName.includes(compactFuzzyQ)) {
+              score = Math.max(score, 480);
+            }
+          }
+
+          if (score > 0) {
+            extScored.push({ record: item.record, score });
+          }
+        }
+
+        extScored.sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          if (a.record.status !== b.record.status) {
+            return a.record.status === 'DONE' ? -1 : 1;
+          }
+          return (b.record.rowIndex || 0) - (a.record.rowIndex || 0);
+        });
+
+        setExternalSearchResults(extScored.map(m => m.record));
+        setExtDisplayLimit(15);
+      }
     } catch (err) {
       console.error('Search execution error:', err);
       setSearchResults([]);
+      setExternalSearchResults([]);
     }
   };
 
@@ -397,7 +515,7 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
   // Run instant search whenever deferredQuery or searchMode changes (smooth 60fps, zero typing lag)
   useEffect(() => {
     executeSearch(deferredQuery, searchMode);
-  }, [deferredQuery, searchMode, indexedRecords]);
+  }, [deferredQuery, searchMode, indexedRecords, indexedExternalRecords]);
 
   const handleCopyFileNumber = (recordId, text, e) => {
     if (!text || text === 'نیە' || text === '-') return;
@@ -1318,8 +1436,206 @@ export default function CitizenSearch({ records, onOpenPrintModal, language = 'k
         </div>
       )}
 
+      {/* Isolated External Tracking Results Section (Before Reaching Room 19) */}
+      {hasSearched && externalSearchResults.length > 0 && (
+        <div
+          ref={searchResults.length === 0 ? resultsRef : null}
+          id={searchResults.length === 0 ? 'search-results-section' : 'external-results-section'}
+          className="space-y-4 sm:space-y-5 animate-fadeIn"
+        >
+          {/* Distinct Cyan Section Header Banner */}
+          <div className="p-4 sm:p-5 rounded-2xl border-2 border-cyan-500/40 bg-gradient-to-l from-cyan-50/90 via-white to-sky-50/90 dark:from-cyan-950/50 dark:via-slate-900 dark:to-sky-950/40 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-700 dark:text-cyan-300 flex items-center justify-center shrink-0">
+                <FileText className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                  <span>{isAr ? '📋 مرحلة المعالجة والمتابعة (قبل الوصول إلى الغرفة ١٩)' : '📋 قۆناغی کارکردن و بەدواداچوون (پێش گەیشتن بە ژووری ١٩)'}</span>
+                  <span className="font-mono text-cyan-700 dark:text-cyan-300 font-black">
+                    ({externalSearchResults.length})
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  {isAr
+                    ? 'بيانات متابعة الإنجاز اليومية لمعرفة ما إذا كانت معاملتك مكتملة أم قيد الانتظار'
+                    : 'زانیاریی ڕۆژانەی تەواوبوون و پێندینگ (ئەگەر تەواوبووبێت بەم زووانە دێتە ژووری ١٩ و ژمارەی فایلی بۆ دادەنرێت)'}
+                </p>
+              </div>
+            </div>
+
+            <span className="px-3 py-1 rounded-full text-[11px] font-black bg-cyan-100 dark:bg-cyan-500/20 text-cyan-900 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-500/40 self-start sm:self-center shrink-0">
+              {isAr ? 'متابعة منفصلة' : 'بەدواداچوونی سەربەخۆ'}
+            </span>
+          </div>
+
+          {/* Render Each External Tracking Card */}
+          <div className="space-y-4">
+            {externalSearchResults.slice(0, extDisplayLimit).map((ext, idx) => {
+              const isDone = ext.status === 'DONE';
+              const caseInfo = translateExternalCase(ext.caseReason, language);
+
+              return (
+                <div
+                  key={ext.id || idx}
+                  className={`rounded-2xl sm:rounded-[28px] overflow-hidden shadow-xl border-2 transition-all bg-white dark:bg-slate-900 ${
+                    isDone
+                      ? 'border-emerald-400/70 dark:border-emerald-500/50'
+                      : 'border-amber-400/70 dark:border-amber-500/50'
+                  }`}
+                >
+                  {/* External Status Top Banner */}
+                  <div className={`p-4 sm:p-6 border-b ${
+                    isDone
+                      ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60'
+                      : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60'
+                  }`}>
+                    <div className="flex items-start gap-3 sm:gap-4">
+                      <div className={`p-3 rounded-2xl border shadow-sm shrink-0 ${
+                        isDone
+                          ? 'bg-emerald-100 dark:bg-emerald-500/20 border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-100 dark:bg-amber-500/20 border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300'
+                      }`}>
+                        {isDone ? <CheckCircle2 className="w-7 h-7 sm:w-8 sm:h-8" /> : <Clock className="w-7 h-7 sm:w-8 sm:h-8" />}
+                      </div>
+
+                      <div className="space-y-1.5 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`px-3 py-1 rounded-full text-xs font-black border ${
+                            isDone
+                              ? 'bg-emerald-100 dark:bg-emerald-500/25 text-emerald-900 dark:text-emerald-200 border-emerald-400 dark:border-emerald-500/40'
+                              : 'bg-amber-100 dark:bg-amber-500/25 text-amber-950 dark:text-amber-200 border-amber-400 dark:border-amber-500/40'
+                          }`}>
+                            {isDone
+                              ? (isAr ? '✅ مكتملة (Done)' : '✅ تەواو بووە (Done)')
+                              : (isAr ? '⏳ لم تكتمل بعد (Pending)' : '⏳ تەواو نەبووە (Pending)')}
+                          </span>
+                          <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-cyan-100 dark:bg-cyan-500/20 text-cyan-900 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-500/30">
+                            {isAr ? 'بانتظار الأرشفة في الغرفة ١٩' : 'پێش ژمارەدانان لە ژووری ١٩'}
+                          </span>
+                        </div>
+
+                        <h4 className="text-base sm:text-xl font-black text-slate-900 dark:text-white">
+                          {isDone
+                            ? (isAr
+                                ? 'معاملتك مكتملة وستصل قريباً إلى الغرفة ١٩ لتخصيص رقم فايل'
+                                : 'مامەڵەکەت تەواو بووە — بەم زووانە دێتە ژووری ١٩ بۆ تۆمارکردن و پێدانی ژمارەی فایل')
+                            : (isAr
+                                ? 'معاملتك لم تكتمل بعد (Pending) وهي قيد المتابعة الفنية'
+                                : 'مامەڵەکەت هێشتا تەواو نەبووە (Pending) و لە قۆناغی کارکردندایە')}
+                        </h4>
+
+                        <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                          {isDone
+                            ? (isAr
+                                ? 'تم إنجاز المرحلة الفنية في الشعبة المختصة. سيتم تسجيل الإضبارة وتخصيص رقم لها في الغرفة ١٩ قريباً.'
+                                : 'قۆناغی کارکردن لە بەشی پەیوەندیدار تەواو بووە؛ چاوەڕوان بە تا دەگاتە ژووری ١٩ و ژمارەی فایلی بۆ دادەنرێت.')
+                            : (isAr
+                                ? 'يرجى الانتظار لحين اكتمال الإجراءات في القسم المختص وتحويل المعاملة إلى الغرفة ١٩.'
+                                : 'تکایە چاوەڕوان بە تا مامەڵەکەت تەواو دەبێت و دەگاتە ژووری ١٩.')}
+                        </p>
+
+                        {/* Translated Case Reason Pill */}
+                        {caseInfo && (
+                          <div className="pt-1">
+                            <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-black border ${
+                              isDone
+                                ? 'bg-white/90 dark:bg-slate-900/80 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-500/40'
+                                : 'bg-white/90 dark:bg-slate-900/80 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-500/40'
+                            }`}>
+                              <Info className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {isAr ? 'سبب / حالة المعاملة: ' : 'هۆکار / قۆناغ: '}
+                                {caseInfo.label}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* External Record Details Grid */}
+                  <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 text-xs sm:text-sm">
+                    {/* Account Number */}
+                    <div className="space-y-1 p-2.5 sm:p-0 rounded-xl bg-slate-50 sm:bg-transparent dark:bg-slate-950/40 sm:dark:bg-transparent">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <Hash className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                        <span>{t.accountNumber} (ID)</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-black text-slate-900 dark:text-amber-300 text-sm">
+                          {ext.accountNumber || (isAr ? 'غير مسجل' : 'تۆمار نەکراوە')}
+                        </span>
+                        {ext.accountNumber && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyFileNumber(`ext-acc-${ext.id}`, ext.accountNumber, e)}
+                            className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-cyan-500 transition-colors cursor-pointer"
+                            title={isAr ? 'نسخ رقم الحساب' : 'کۆپیکردنی ئەژمار'}
+                          >
+                            {copiedId === `ext-acc-${ext.id}` ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Phone Number */}
+                    <div className="space-y-1 p-2.5 sm:p-0 rounded-xl bg-slate-50 sm:bg-transparent dark:bg-slate-950/40 sm:dark:bg-transparent">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                        <span>{t.phoneNumber}</span>
+                      </div>
+                      <div className="font-mono font-bold text-slate-800 dark:text-slate-200 text-sm">
+                        {ext.phoneNumber || (isAr ? 'غير مسجل' : 'تۆمار نەکراوە')}
+                      </div>
+                    </div>
+
+                    {/* Citizen Name */}
+                    <div className="space-y-1 p-2.5 sm:p-0 rounded-xl bg-slate-50 sm:bg-transparent dark:bg-slate-950/40 sm:dark:bg-transparent">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <User className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                        <span>{t.citizenName}</span>
+                      </div>
+                      <div className="font-bold text-slate-900 dark:text-white text-sm">
+                        {ext.citizenName || (isAr ? 'مشترك كهرباء' : 'هاوبەشی کارەبا')}
+                      </div>
+                    </div>
+
+                    {/* Date */}
+                    <div className="space-y-1 p-2.5 sm:p-0 rounded-xl bg-slate-50 sm:bg-transparent dark:bg-slate-950/40 sm:dark:bg-transparent">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                        <span>{isAr ? 'تاريخ التحديث' : 'بەروار'}</span>
+                      </div>
+                      <div className="font-mono font-bold text-slate-700 dark:text-slate-300 text-sm">
+                        {ext.date || (isAr ? 'محدّث' : 'نوێکراوە')}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {externalSearchResults.length > extDisplayLimit && (
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => setExtDisplayLimit(prev => prev + 30)}
+                className="px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-600 to-sky-600 hover:from-cyan-500 hover:to-sky-500 text-white font-black text-xs sm:text-sm shadow-lg transition-all active:scale-95 cursor-pointer"
+              >
+                {isAr
+                  ? `عرض (${externalSearchResults.length - extDisplayLimit}) نتيجة متابعة إضافية...`
+                  : `پیشاندانی (${externalSearchResults.length - extDisplayLimit}) ئەنجامی تری بەدواداچوون...`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Not Found State */}
-      {hasSearched && searchResults.length === 0 && (
+      {hasSearched && searchResults.length === 0 && externalSearchResults.length === 0 && (
         <div ref={resultsRef} id="search-results-section" className="rounded-2xl sm:rounded-[32px] roonaki-card border-amber-400 dark:border-amber-500/40 p-6 sm:p-10 text-center space-y-4 shadow-xl animate-fadeIn">
           <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-amber-100 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
             <AlertCircle className="w-7 h-7 sm:w-8 sm:h-8" />

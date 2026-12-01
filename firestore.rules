@@ -13,14 +13,16 @@ service cloud.firestore {
 
     // Public read-only collections needed by the Citizen Portal
     match /portal_data/{docId} {
-      // Citizens can read record chunks, meta, special records, tombstones, and footer
+      // Citizens can read record chunks, meta, special records, tombstones, footer, and isolated external tracking
       allow read: if docId == 'electricity_records_meta'
                   || docId == 'electricity_records'
                   || docId == 'electricity_special_records'
                   || docId == 'electricity_tombstones'
                   || docId == 'electricity_trash'
                   || docId == 'footer_settings'
-                  || docId.matches('electricity_records_chunk_[0-9]+');
+                  || docId == 'external_tracking_meta'
+                  || docId.matches('electricity_records_chunk_[0-9]+')
+                  || docId.matches('external_tracking_chunk_[0-9]+');
 
       // Only authenticated staff can read sensitive admin docs or write anything
       allow read, write: if request.auth != null;

@@ -8,6 +8,7 @@ import {
   getCanonicalRecordKey
 } from './storage';
 import { getLocalTimestamp, toLatinDigits } from './dateUtils';
+import { getStoredExternalTracking, saveExternalTrackingCache } from './externalTrackingUtils';
 
 export { getLocalTimestamp };
 
@@ -20,6 +21,8 @@ const SPECIAL_DOC_REF = doc(db, 'portal_data', 'electricity_special_records');
 const TRASH_DOC_REF = doc(db, 'portal_data', 'electricity_trash');
 const TOMBSTONES_DOC_REF = doc(db, 'portal_data', 'electricity_tombstones');
 const FOOTER_DOC_REF = doc(db, 'portal_data', 'footer_settings');
+const EXT_META_DOC_REF = doc(db, 'portal_data', 'external_tracking_meta');
+const getExtChunkDocRef = (index) => doc(db, 'portal_data', `external_tracking_chunk_${index}`);
 
 const DEFAULT_FOOTER = {
   description: 'پڕۆژەی نیشتمانیی ڕووناکی؛ پڕۆژەی حکومەتی هەرێمی کوردستان و وەزارەتی کارەبا بۆ دابینکردنی کارەبای ٢٤ کاتژمێری و مۆدێرنکردنی خزمەتگوزارییەکانی هاووڵاتیان.',
@@ -277,6 +280,103 @@ export function subscribeToFooterSettings(onUpdateCallback) {
     });
   } catch (err) {
     onUpdateCallback(DEFAULT_FOOTER);
+    return () => {};
+  }
+}
+
+/**
+ * Subscribe strictly READ-ONLY to the isolated External Tracking dataset from Firestore Cloud.
+ */
+export function subscribeToExternalTracking(onUpdateCallback) {
+  let unsubMeta = () => {};
+  let unsubChunks = [];
+  const chunkMap = new Map();
+  let expectedTotalChunks = 0;
+  let latestMeta = null;
+  let reassembleTimeout = null;
+
+  try {
+    const cached = getStoredExternalTracking();
+    if (cached.records.length > 0 || cached.meta) {
+      onUpdateCallback(cached);
+    }
+  } catch (e) {}
+
+  const rebuildAndNotify = () => {
+    if (expectedTotalChunks > 0 && chunkMap.size < expectedTotalChunks) return;
+    if (reassembleTimeout) clearTimeout(reassembleTimeout);
+    reassembleTimeout = setTimeout(() => {
+      const sorted = Array.from(chunkMap.keys()).sort((a, b) => a - b);
+      const all = [];
+      for (const idx of sorted) {
+        const arr = chunkMap.get(idx);
+        if (Array.isArray(arr)) all.push(...arr);
+      }
+      saveExternalTrackingCache(all, latestMeta);
+      onUpdateCallback({ records: all, meta: latestMeta });
+    }, 80);
+  };
+
+  try {
+    unsubMeta = onSnapshot(EXT_META_DOC_REF, (metaSnap) => {
+      if (!metaSnap.exists()) {
+        unsubChunks.forEach(fn => fn && fn());
+        unsubChunks = [];
+        chunkMap.clear();
+        expectedTotalChunks = 0;
+        latestMeta = null;
+        saveExternalTrackingCache([], null);
+        onUpdateCallback({ records: [], meta: null });
+        return;
+      }
+
+      const meta = metaSnap.data() || {};
+      latestMeta = meta;
+      const totalChunks = Number(meta.totalChunks) || 0;
+      expectedTotalChunks = totalChunks;
+
+      if (totalChunks === 0) {
+        unsubChunks.forEach(fn => fn && fn());
+        unsubChunks = [];
+        chunkMap.clear();
+        saveExternalTrackingCache([], meta);
+        onUpdateCallback({ records: [], meta });
+        return;
+      }
+
+      if (unsubChunks.length !== totalChunks) {
+        unsubChunks.forEach(fn => fn && fn());
+        unsubChunks = [];
+        chunkMap.clear();
+
+        for (let i = 0; i < totalChunks; i++) {
+          const idx = i;
+          const u = onSnapshot(getExtChunkDocRef(idx), (chunkSnap) => {
+            if (chunkSnap.exists() && Array.isArray(chunkSnap.data()?.records)) {
+              chunkMap.set(idx, chunkSnap.data().records);
+            } else {
+              chunkMap.set(idx, []);
+            }
+            rebuildAndNotify();
+          }, () => {});
+          unsubChunks.push(u);
+        }
+      } else {
+        rebuildAndNotify();
+      }
+    }, () => {
+      const cached = getStoredExternalTracking();
+      onUpdateCallback(cached);
+    });
+
+    return () => {
+      if (reassembleTimeout) clearTimeout(reassembleTimeout);
+      if (unsubMeta) unsubMeta();
+      unsubChunks.forEach(fn => fn && fn());
+    };
+  } catch (err) {
+    const cached = getStoredExternalTracking();
+    onUpdateCallback(cached);
     return () => {};
   }
 }

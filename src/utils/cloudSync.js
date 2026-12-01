@@ -18,10 +18,17 @@ import {
 } from './storage';
 import { getKurdistanDateTime, getLocalTimestamp, toLatinDigits } from './dateUtils';
 import { sanitizeStaffForCloud } from './authCrypto';
+import {
+  getStoredExternalTracking,
+  saveExternalTrackingCache,
+  mergeExternalTrackingLists,
+  compactExternalRecordForCloud
+} from './externalTrackingUtils';
 
 export { getLocalTimestamp };
 
 const CHUNK_SIZE = 350;
+const EXT_CHUNK_SIZE = 400;
 const MAX_TOMBSTONES = 2000;
 const MAX_TRASH_ITEMS = 500;
 const MAX_LOG_ITEMS = 500;
@@ -39,6 +46,12 @@ const WA_DOC_REF = doc(db, 'portal_data', 'whatsapp_template');
 const BACKUP_DOC_REF = doc(db, 'portal_data', 'electricity_records_backup');
 const BACKUP_META_REF = doc(db, 'portal_data', 'electricity_records_backup_meta');
 const getBackupChunkRef = (index) => doc(db, 'portal_data', `electricity_records_backup_chunk_${index}`);
+
+// 100% ISOLATED External Tracking (Daily Excel) Firestore Refs — NEVER touches Room 19 archive docs!
+const EXT_META_DOC_REF = doc(db, 'portal_data', 'external_tracking_meta');
+const getExtChunkDocRef = (index) => doc(db, 'portal_data', `external_tracking_chunk_${index}`);
+let activeExtSavesCount = 0;
+let extWriteQueue = Promise.resolve();
 
 const DEFAULT_FOOTER = {
   description: 'پڕۆژەی نیشتمانیی ڕووناکی؛ پڕۆژەی حکومەتی هەرێمی کوردستان و وەزارەتی کارەبا بۆ دابینکردنی کارەبای ٢٤ کاتژمێری و مۆدێرنکردنی خزمەتگوزارییەکانی هاووڵاتیان.',
@@ -1268,4 +1281,250 @@ export async function getLatestCloudBackup() {
     console.error('Failed to get cloud backup:', err);
     return null;
   }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// 100% ISOLATED EXTERNAL TRACKING (DAILY EXCEL) CLOUD SYNC
+// Stored strictly under portal_data/external_tracking_meta + chunk_0..N.
+// Zero interaction with electricity_records_* / specials / trash / tombstones.
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Subscribe to the isolated External Tracking dataset in real time from Firestore Cloud.
+ */
+export function subscribeToExternalTracking(onUpdateCallback) {
+  let unsubMeta = () => {};
+  let unsubChunks = [];
+  const chunkMap = new Map();
+  let expectedTotalChunks = 0;
+  let latestMeta = null;
+  let reassembleTimeout = null;
+
+  // Emit cached data immediately for instant UI load
+  try {
+    const cached = getStoredExternalTracking();
+    if (cached.records.length > 0 || cached.meta) {
+      onUpdateCallback(cached);
+    }
+  } catch (e) {}
+
+  const handleLocalExtUpdate = (e) => {
+    if (e?.detail && Array.isArray(e.detail.records)) {
+      onUpdateCallback(e.detail);
+    }
+  };
+  try {
+    window.addEventListener('external_tracking_updated', handleLocalExtUpdate);
+  } catch (e) {}
+
+  const rebuildAndNotify = () => {
+    if (activeExtSavesCount > 0) return;
+    if (expectedTotalChunks > 0 && chunkMap.size < expectedTotalChunks) return;
+
+    if (reassembleTimeout) clearTimeout(reassembleTimeout);
+    reassembleTimeout = setTimeout(() => {
+      if (activeExtSavesCount > 0) return;
+      const sorted = Array.from(chunkMap.keys()).sort((a, b) => a - b);
+      const all = [];
+      for (const idx of sorted) {
+        const arr = chunkMap.get(idx);
+        if (Array.isArray(arr)) all.push(...arr);
+      }
+      saveExternalTrackingCache(all, latestMeta);
+      onUpdateCallback({ records: all, meta: latestMeta });
+    }, 50);
+  };
+
+  try {
+    unsubMeta = onSnapshot(EXT_META_DOC_REF, (metaSnap) => {
+      if (metaSnap.metadata?.hasPendingWrites) return;
+      if (!metaSnap.exists()) {
+        unsubChunks.forEach(fn => { try { fn(); } catch (e) {} });
+        unsubChunks = [];
+        chunkMap.clear();
+        expectedTotalChunks = 0;
+        latestMeta = null;
+        saveExternalTrackingCache([], null);
+        onUpdateCallback({ records: [], meta: null });
+        return;
+      }
+
+      const meta = metaSnap.data() || {};
+      latestMeta = meta;
+      const totalChunks = Number(meta.totalChunks) || 0;
+      expectedTotalChunks = totalChunks;
+
+      if (totalChunks === 0) {
+        unsubChunks.forEach(fn => { try { fn(); } catch (e) {} });
+        unsubChunks = [];
+        chunkMap.clear();
+        saveExternalTrackingCache([], meta);
+        onUpdateCallback({ records: [], meta });
+        return;
+      }
+
+      if (unsubChunks.length !== totalChunks) {
+        unsubChunks.forEach(fn => { try { fn(); } catch (e) {} });
+        unsubChunks = [];
+        chunkMap.clear();
+
+        for (let i = 0; i < totalChunks; i++) {
+          const idx = i;
+          const u = onSnapshot(getExtChunkDocRef(idx), (chunkSnap) => {
+            if (chunkSnap.metadata?.hasPendingWrites) return;
+            if (chunkSnap.exists() && Array.isArray(chunkSnap.data()?.records)) {
+              chunkMap.set(idx, chunkSnap.data().records);
+            } else {
+              chunkMap.set(idx, []);
+            }
+            rebuildAndNotify();
+          }, (cErr) => {
+            console.warn(`External tracking chunk ${idx} subscription error:`, cErr);
+          });
+          unsubChunks.push(u);
+        }
+      } else {
+        // Metadata updated with same chunk count — re-emit with updated meta
+        rebuildAndNotify();
+      }
+    }, (err) => {
+      console.warn('External tracking meta subscription error, using local cache:', err);
+      const cached = getStoredExternalTracking();
+      onUpdateCallback(cached);
+    });
+
+    return () => {
+      if (reassembleTimeout) clearTimeout(reassembleTimeout);
+      try {
+        window.removeEventListener('external_tracking_updated', handleLocalExtUpdate);
+      } catch (e) {}
+      if (typeof unsubMeta === 'function') unsubMeta();
+      unsubChunks.forEach(fn => { try { fn(); } catch (e) {} });
+    };
+  } catch (err) {
+    console.error('Failed to subscribe to external tracking:', err);
+    return () => {};
+  }
+}
+
+/**
+ * Save isolated External Tracking records to Firestore Cloud (chunked 400/doc).
+ * Supports mode: 'replace' (default for daily fresh Excel) or 'merge'.
+ */
+export function saveExternalTrackingToCloud(incomingRecords, options = {}) {
+  const {
+    mode = 'replace',
+    sourceFileName = '',
+    uploadedBy = 'Admin',
+    convertedCalledCount = 0
+  } = options || {};
+
+  activeExtSavesCount++;
+
+  const runSave = async () => {
+    try {
+      let prevTotalChunks = 0;
+      let existingCloudRecords = [];
+
+      try {
+        const metaSnap = await getDoc(EXT_META_DOC_REF);
+        if (metaSnap.exists()) {
+          prevTotalChunks = Number(metaSnap.data()?.totalChunks) || 0;
+          if (mode === 'merge' && prevTotalChunks > 0) {
+            const snaps = await Promise.all(
+              Array.from({ length: prevTotalChunks }, (_, idx) => getDoc(getExtChunkDocRef(idx)))
+            );
+            snaps.forEach(s => {
+              if (s.exists() && Array.isArray(s.data()?.records)) {
+                existingCloudRecords.push(...s.data().records);
+              }
+            });
+          }
+        }
+      } catch (e) {
+        console.warn('Could not read existing external tracking metadata before save:', e);
+      }
+
+      const finalRecords = mode === 'merge'
+        ? mergeExternalTrackingLists(existingCloudRecords, incomingRecords).records
+        : mergeExternalTrackingLists([], incomingRecords).records;
+
+      const compacted = finalRecords.map(compactExternalRecordForCloud).filter(Boolean);
+      const doneCount = compacted.filter(r => r.status === 'DONE').length;
+      const pendingCount = compacted.filter(r => r.status === 'PENDING').length;
+
+      const chunks = [];
+      for (let i = 0; i < compacted.length; i += EXT_CHUNK_SIZE) {
+        chunks.push(compacted.slice(i, i + EXT_CHUNK_SIZE));
+      }
+
+      const timestampIso = new Date().toISOString();
+      const timestampFormatted = getLocalTimestamp(true);
+      const metaPayload = {
+        totalChunks: chunks.length,
+        totalRecords: compacted.length,
+        doneCount,
+        pendingCount,
+        convertedCalledCount: Number(convertedCalledCount) || 0,
+        sourceFileName: sourceFileName || '',
+        uploadedBy: uploadedBy || 'Admin',
+        lastUpdated: timestampIso,
+        lastUpdatedFormatted: timestampFormatted
+      };
+
+      // Optimistic local cache & same-tab update
+      saveExternalTrackingCache(compacted, metaPayload);
+      try {
+        window.dispatchEvent(new CustomEvent('external_tracking_updated', {
+          detail: { records: compacted, meta: metaPayload }
+        }));
+      } catch (e) {}
+
+      // Write all chunks first, then meta manifest, then clear any orphaned chunks
+      await Promise.all(
+        chunks.map((chunk, idx) =>
+          setDoc(getExtChunkDocRef(idx), {
+            chunkIndex: idx,
+            records: chunk,
+            count: chunk.length,
+            lastUpdated: timestampIso
+          })
+        )
+      );
+
+      await setDoc(EXT_META_DOC_REF, metaPayload);
+
+      if (prevTotalChunks > chunks.length) {
+        const cleanups = [];
+        for (let c = chunks.length; c < prevTotalChunks; c++) {
+          cleanups.push(setDoc(getExtChunkDocRef(c), { chunkIndex: c, records: [], count: 0 }));
+        }
+        await Promise.all(cleanups);
+      }
+
+      return { records: compacted, meta: metaPayload };
+    } catch (err) {
+      console.error('Failed to save external tracking to Firestore Cloud:', err);
+      throw err;
+    } finally {
+      setTimeout(() => {
+        activeExtSavesCount = Math.max(0, activeExtSavesCount - 1);
+      }, 600);
+    }
+  };
+
+  extWriteQueue = extWriteQueue.then(runSave, runSave);
+  return extWriteQueue;
+}
+
+/**
+ * Clear ONLY the isolated External Tracking dataset (never affects Room 19 files).
+ */
+export function clearExternalTrackingCloud(uploadedBy = 'Admin') {
+  return saveExternalTrackingToCloud([], {
+    mode: 'replace',
+    sourceFileName: '',
+    uploadedBy,
+    convertedCalledCount: 0
+  });
 }

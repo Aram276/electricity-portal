@@ -22,7 +22,7 @@ import { STATUS_CONFIG, DEPARTMENTS, TRANSACTION_TYPES, KYC_CONFIG, getRecordKYC
 import { getKurdistanDate, getKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import { isValidRealFile } from '../utils/storage';
 
-export default function RecordModal({ isOpen, onClose, onSave, editingRecord, initialData, records = [] }) {
+export default function RecordModal({ isOpen, onClose, onSave, editingRecord, initialData, prefillData = null, records = [] }) {
   const currentRecord = editingRecord || initialData;
   
   const [formData, setFormData] = useState({
@@ -137,9 +137,9 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
       setFormData({
         fileNumber: String(nextNum),
         fileType: 'YELLOW_FOLDER',
-        accountNumber: '',
-        citizenName: '',
-        phoneNumber: '',
+        accountNumber: prefillData?.accountNumber || '',
+        citizenName: prefillData?.citizenName || '',
+        phoneNumber: prefillData?.phoneNumber || '',
         department: DEPARTMENTS[0],
         transactionType: TRANSACTION_TYPES[0],
         status: 'IN_PROGRESS',
@@ -152,7 +152,7 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
         deliveredDate: '',
         receiverName: '',
         handledBy: 'هۆبەی پەیوەندیدار',
-        notes: '',
+        notes: prefillData?.notes || '',
         kycStatus: 'PENDING',
         isKycDone: false,
         nationalId: '',
@@ -160,7 +160,7 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
         specialNote: ''
       });
     }
-  }, [currentRecord, isOpen]);
+  }, [currentRecord, prefillData, isOpen]);
 
   // Handle ESC key to exit modal smoothly
   useEffect(() => {
@@ -262,8 +262,13 @@ export default function RecordModal({ isOpen, onClose, onSave, editingRecord, in
               <FileText className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-lg font-black text-slate-900 dark:text-white">
-                {currentRecord ? 'دەستکاریکردنی زانیاری مامەڵە' : 'تۆمارکردنی مامەڵەی نوێ'}
+              <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                <span>{currentRecord ? 'دەستکاریکردنی زانیاری مامەڵە' : 'تۆمارکردنی مامەڵەی نوێ'}</span>
+                {!currentRecord && prefillData && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 border border-cyan-500/40">
+                    📋 هاوردە لە داتای دەرەکی
+                  </span>
+                )}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">زانیارییەکان لە داتابەیسی ناوەندی پاشەکەوت دەبن</p>
             </div>
