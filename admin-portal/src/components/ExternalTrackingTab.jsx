@@ -706,33 +706,43 @@ export default function ExternalTrackingTab({
         </button>
       </div>
 
-      {/* Search & Filters Bar */}
-      <div className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-cyan-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      {/* Search & Filters Bar (2-Row Spacious Layout: Full-Width Search + Clean Filter Grid) */}
+      <div className="p-4 sm:p-5 rounded-[24px] bg-white/95 dark:bg-slate-900/95 border border-slate-200/90 dark:border-slate-800 shadow-lg space-y-3.5">
+        {/* Row 1: Prominent Full-Width Search Input */}
+        <div className="relative w-full">
+          <div className="absolute right-4 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center pointer-events-none">
+            <Search className="w-4 h-4" />
+          </div>
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
-            placeholder="گەڕانی خێرا بە ژمارەی ئەژمار (ID)، مۆبایل، ناو، کۆدی d، یان هۆکار..."
-            className="w-full pr-10 pl-9 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:border-cyan-500"
+            placeholder="گەڕانی خێرا بە ژمارەی ئەژمار (ID)، مۆبایل، ناو، بەروار، کۆدی d، یان هۆکار..."
+            className="w-full pr-14 pl-28 py-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-950 border-2 border-cyan-500/35 hover:border-cyan-500/60 focus:border-cyan-500 focus:ring-4 focus:ring-cyan-500/15 text-slate-900 dark:text-white placeholder-slate-400 text-sm sm:text-base font-bold focus:outline-none transition-all shadow-inner"
           />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => { setSearchTerm(''); setCurrentPage(1); }}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white p-1"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+          <div className="absolute left-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => { setSearchTerm(''); setCurrentPage(1); }}
+                title="پاککردنەوەی گەڕان"
+                className="p-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-500/20 hover:text-rose-600 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            <span className="px-2.5 py-1 rounded-xl bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 border border-cyan-500/30 font-mono font-black text-xs whitespace-nowrap">
+              {filteredItems.length.toLocaleString('en-US')} ئەنجام
+            </span>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Row 2: Clean Spacious Filter Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <select
             value={statusFilter}
             onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
-            className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500 cursor-pointer"
           >
             <option value="ALL">هەموو دۆخەکان ({stats.total})</option>
             <option value="DONE">✅ تەواوبووە - Done ({stats.done})</option>
@@ -742,7 +752,7 @@ export default function ExternalTrackingTab({
           <select
             value={dateFilter}
             onChange={(e) => { setDateFilter(e.target.value); setCurrentPage(1); }}
-            className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500 max-w-[220px]"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500 cursor-pointer"
           >
             <option value="ALL">📅 هەموو بەروارەکان ({stats.withDate} بەرواردار)</option>
             <option value="HAS_DATE">📅 تەنها ئەوانەی بەرواریان هەیە ({stats.withDate})</option>
@@ -754,19 +764,10 @@ export default function ExternalTrackingTab({
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={() => { setSortOrder(prev => prev === 'newest' ? 'oldest' : 'newest'); setCurrentPage(1); }}
-            className="px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-cyan-500/20 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-black cursor-pointer whitespace-nowrap"
-            title="گۆڕینی ڕیزبەندی پیشاندان"
-          >
-            {sortOrder === 'newest' ? '⬇️ تازەترین یەکەم' : '⬆️ کۆنترین یەکەم'}
-          </button>
-
           <select
             value={caseFilter}
             onChange={(e) => { setCaseFilter(e.target.value); setCurrentPage(1); }}
-            className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500 max-w-[240px]"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500 cursor-pointer"
           >
             <option value="ALL">هەموو هۆکارەکان (Cases)</option>
             {stats.uniqueCases.map(c => (
@@ -779,7 +780,7 @@ export default function ExternalTrackingTab({
           <select
             value={room19Filter}
             onChange={(e) => { setRoom19Filter(e.target.value); setCurrentPage(1); }}
-            className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500 cursor-pointer"
           >
             <option value="ALL">دۆخی ژووری ١٩ (هەموو)</option>
             <option value="READY_FOR_ROOM19">📥 Done و هێشتا لە ژووری ١٩ نییە ({stats.readyForRoom19})</option>
@@ -787,17 +788,47 @@ export default function ExternalTrackingTab({
             <option value="NOT_IN_ROOM19">لە ژووری ١٩ تۆمار نەکراوە</option>
           </select>
 
-          {filteredItems.length < externalRecords.length && filteredItems.length > 0 && (
+          <button
+            type="button"
+            onClick={() => { setSortOrder(prev => prev === 'newest' ? 'oldest' : 'newest'); setCurrentPage(1); }}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-cyan-500/20 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-black cursor-pointer whitespace-nowrap transition-colors"
+            title="گۆڕینی ڕیزبەندی پیشاندان"
+          >
+            {sortOrder === 'newest' ? '⬇️ تازەترین یەکەم' : '⬆️ کۆنترین یەکەم'}
+          </button>
+        </div>
+
+        {/* Active Filter Actions Strip */}
+        {(searchTerm || statusFilter !== 'ALL' || dateFilter !== 'ALL' || caseFilter !== 'ALL' || room19Filter !== 'ALL') && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
             <button
               type="button"
-              onClick={() => handleExport(true)}
-              className="px-3 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-800 dark:text-cyan-300 border border-cyan-500/30 text-xs font-black flex items-center gap-1 cursor-pointer"
+              onClick={() => {
+                setSearchTerm('');
+                setStatusFilter('ALL');
+                setDateFilter('ALL');
+                setCaseFilter('ALL');
+                setRoom19Filter('ALL');
+                setCurrentPage(1);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-xs font-black flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>فلتەرکراو ({filteredItems.length})</span>
+              <X className="w-3.5 h-3.5" />
+              <span>پاککردنەوەی هەموو فلتەرەکان</span>
             </button>
-          )}
-        </div>
+
+            {filteredItems.length > 0 && filteredItems.length < externalRecords.length && (
+              <button
+                type="button"
+                onClick={() => handleExport(true)}
+                className="px-3.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-800 dark:text-cyan-300 border border-cyan-500/30 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>داگرتنی ئێکسڵی فلتەرکراو ({filteredItems.length})</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Results Table */}
