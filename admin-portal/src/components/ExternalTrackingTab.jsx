@@ -17,6 +17,10 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Copy,
+  Check,
   X,
   RefreshCw,
   ShieldCheck,
@@ -63,6 +67,7 @@ export default function ExternalTrackingTab({
   onPromoteToRoom19
 }) {
   const fileInputRef = useRef(null);
+  const tableTopRef = useRef(null);
 
   // Upload & preview state
   const [uploadMode, setUploadMode] = useState('replace'); // 'replace' | 'merge'
@@ -81,7 +86,9 @@ export default function ExternalTrackingTab({
   const [dateFilter, setDateFilter] = useState('ALL'); // 'ALL' | 'HAS_DATE' | 'NO_DATE' | specific DD/MM/YYYY
   const [sortOrder, setSortOrder] = useState('newest'); // 'newest' (dated/latest rows first) | 'oldest' (Excel top-to-bottom)
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 50;
+  const [pageSize, setPageSize] = useState(50);
+  const [jumpPageInput, setJumpPageInput] = useState('');
+  const [copiedKey, setCopiedKey] = useState(null);
 
   // Build O(1) lookup Map of Room 19 records by account token (NEVER modifies room19Records!)
   const room19AccountMap = useMemo(() => {
@@ -253,7 +260,49 @@ export default function ExternalTrackingTab({
   const paginatedItems = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredItems.slice(start, start + pageSize);
-  }, [filteredItems, safePage]);
+  }, [filteredItems, safePage, pageSize]);
+
+  const pageNumbers = useMemo(() => {
+    const pages = [];
+    const maxButtons = 5;
+    let start = Math.max(1, safePage - 2);
+    let end = Math.min(totalPages, start + maxButtons - 1);
+    if (end - start < maxButtons - 1) {
+      start = Math.max(1, end - maxButtons + 1);
+    }
+    for (let p = start; p <= end; p++) {
+      pages.push(p);
+    }
+    return pages;
+  }, [safePage, totalPages]);
+
+  const goToPage = (targetPage, shouldScroll = true) => {
+    const clamped = Math.max(1, Math.min(totalPages, targetPage));
+    setCurrentPage(clamped);
+    if (shouldScroll && tableTopRef.current) {
+      try {
+        tableTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (e) {}
+    }
+  };
+
+  const handleJumpPageSubmit = (e) => {
+    e.preventDefault();
+    const num = parseInt(toLatinDigits(jumpPageInput).replace(/[^0-9]/g, ''), 10);
+    if (!isNaN(num) && num >= 1) {
+      goToPage(num, true);
+      setJumpPageInput('');
+    }
+  };
+
+  const handleCopyText = (key, text) => {
+    if (!text) return;
+    try {
+      navigator.clipboard?.writeText(String(text)).catch(() => {});
+    } catch (e) {}
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
 
   const handleFileSelected = async (file) => {
     if (!file) return;
@@ -765,7 +814,68 @@ export default function ExternalTrackingTab({
           </p>
         </div>
       ) : (
-        <div className="rounded-[24px] bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden">
+        <div ref={tableTopRef} className="rounded-[24px] bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden scroll-mt-4">
+          {/* Compact Top Pagination & View Strip (browse easily without scrolling to bottom) */}
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="font-bold text-slate-600 dark:text-slate-300 flex items-center gap-2 flex-wrap">
+              <span>
+                پیشاندانی{' '}
+                <span className="font-mono font-black text-slate-900 dark:text-white">
+                  {((safePage - 1) * pageSize + 1).toLocaleString('en-US')}
+                </span>{' '}
+                تا{' '}
+                <span className="font-mono font-black text-slate-900 dark:text-white">
+                  {Math.min(safePage * pageSize, filteredItems.length).toLocaleString('en-US')}
+                </span>{' '}
+                لە کۆی{' '}
+                <span className="font-mono font-black text-cyan-600 dark:text-cyan-400">
+                  {filteredItems.length.toLocaleString('en-US')}
+                </span>{' '}
+                دۆسیە
+              </span>
+              <span className="text-slate-300 dark:text-slate-700">|</span>
+              <label className="inline-flex items-center gap-1.5 font-bold text-slate-600 dark:text-slate-400">
+                <span>ژمارەی دێڕ:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+                  className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-mono font-black text-xs focus:outline-none focus:border-cyan-500 cursor-pointer"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={200}>200</option>
+                </select>
+              </label>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => goToPage(safePage - 1, false)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:border-cyan-500 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                  <span>پێشوو</span>
+                </button>
+                <span className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 font-mono font-black border border-cyan-500/30">
+                  پەڕەی {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => goToPage(safePage + 1, false)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:border-cyan-500 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>دواتر</span>
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse text-xs sm:text-sm">
               <thead>
@@ -789,7 +899,7 @@ export default function ExternalTrackingTab({
                   return (
                     <tr
                       key={rec.id || rowNum}
-                      className="hover:bg-cyan-50/40 dark:hover:bg-cyan-950/20 transition-colors"
+                      className="even:bg-slate-50/60 dark:even:bg-slate-950/35 hover:bg-cyan-50/50 dark:hover:bg-cyan-950/25 transition-colors"
                     >
                       <td className="py-3 px-3 font-mono text-xs text-slate-400 font-bold">
                         {rowNum}
@@ -811,10 +921,20 @@ export default function ExternalTrackingTab({
 
                       <td className="py-3 px-3">
                         {rec.accountNumber ? (
-                          <span className="font-mono font-black text-xs sm:text-sm text-slate-900 dark:text-amber-300 inline-flex items-center gap-1">
-                            <Hash className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            {rec.accountNumber}
-                          </span>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="font-mono font-black text-xs sm:text-sm text-slate-900 dark:text-amber-300 inline-flex items-center gap-1">
+                              <Hash className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              {rec.accountNumber}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(`acc-${rec.id}`, rec.accountNumber)}
+                              title="کۆپیکردنی ئەژمار"
+                              className="p-1 rounded-lg text-slate-400 hover:text-cyan-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                            >
+                              {copiedKey === `acc-${rec.id}` ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold">
                             بێ ئەژمار
@@ -830,10 +950,20 @@ export default function ExternalTrackingTab({
                       <td className="py-3 px-3 whitespace-nowrap">
                         {rec.phoneNumber ? (
                           <div className="flex flex-col gap-0.5">
-                            <span className="font-mono font-bold text-xs text-slate-800 dark:text-slate-200 inline-flex items-center gap-1">
-                              <Phone className="w-3 h-3 text-cyan-500 shrink-0" />
-                              {rec.phoneNumber}
-                            </span>
+                            <div className="inline-flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-xs text-slate-800 dark:text-slate-200 inline-flex items-center gap-1">
+                                <Phone className="w-3 h-3 text-cyan-500 shrink-0" />
+                                {rec.phoneNumber}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyText(`ph-${rec.id}`, rec.phoneNumber)}
+                                title="کۆپیکردنی مۆبایل"
+                                className="p-1 rounded-lg text-slate-400 hover:text-cyan-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                              >
+                                {copiedKey === `ph-${rec.id}` ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
                             {rec.altPhone && (
                               <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                                 {rec.altPhone}
@@ -928,35 +1058,153 @@ export default function ExternalTrackingTab({
             </table>
           </div>
 
-          {/* Pagination Footer */}
-          <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <div className="font-bold text-slate-600 dark:text-slate-400">
-              پیشاندانی <span className="font-mono text-slate-900 dark:text-white">{((safePage - 1) * pageSize + 1).toLocaleString('en-US')}</span> تا{' '}
-              <span className="font-mono text-slate-900 dark:text-white">{Math.min(safePage * pageSize, filteredItems.length).toLocaleString('en-US')}</span> لە کۆی{' '}
-              <span className="font-mono text-cyan-600 dark:text-cyan-400 font-black">{filteredItems.length.toLocaleString('en-US')}</span> دۆسیە
+          {/* Full Rich Pagination Footer (Numbered Pages + First/Last + Direct Page Jump + Rows/Page) */}
+          <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 flex flex-col lg:flex-row items-center justify-between gap-3.5 text-xs">
+            {/* Left: Count + Rows per page */}
+            <div className="flex items-center gap-3 flex-wrap justify-center lg:justify-start">
+              <div className="font-bold text-slate-600 dark:text-slate-400">
+                پیشاندانی{' '}
+                <span className="font-mono font-black text-slate-900 dark:text-white">
+                  {((safePage - 1) * pageSize + 1).toLocaleString('en-US')}
+                </span>{' '}
+                تا{' '}
+                <span className="font-mono font-black text-slate-900 dark:text-white">
+                  {Math.min(safePage * pageSize, filteredItems.length).toLocaleString('en-US')}
+                </span>{' '}
+                لە کۆی{' '}
+                <span className="font-mono text-cyan-600 dark:text-cyan-400 font-black">
+                  {filteredItems.length.toLocaleString('en-US')}
+                </span>{' '}
+                دۆسیە
+              </div>
+
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
+
+              <label className="inline-flex items-center gap-1.5 font-bold text-slate-600 dark:text-slate-400">
+                <span>ژمارەی دێڕ:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => { setPageSize(Number(e.target.value)); goToPage(1, true); }}
+                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-mono font-black text-xs focus:outline-none focus:border-cyan-500 cursor-pointer"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={200}>200</option>
+                </select>
+              </label>
             </div>
 
+            {/* Right: Numbered Pages + First/Last + Direct Jump */}
             {totalPages > 1 && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={safePage <= 1}
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:border-cyan-500 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <span className="px-3 py-1.5 rounded-xl bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 font-mono font-black border border-cyan-500/30">
-                  {safePage} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:border-cyan-500 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <div className="flex items-center gap-1">
+                  {/* First Page */}
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => goToPage(1, true)}
+                    title="یەکەم پەڕە"
+                    className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:border-cyan-500 text-slate-700 dark:text-slate-200 transition-all cursor-pointer"
+                  >
+                    <ChevronsRight className="w-4 h-4" />
+                  </button>
+
+                  {/* Previous Page */}
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => goToPage(safePage - 1, true)}
+                    title="پەڕەی پێشوو"
+                    className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:border-cyan-500 text-slate-700 dark:text-slate-200 transition-all cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+
+                  {/* Numbered Page Buttons */}
+                  {pageNumbers[0] > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => goToPage(1, true)}
+                        className="min-w-[36px] h-9 px-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-cyan-500 font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        1
+                      </button>
+                      {pageNumbers[0] > 2 && <span className="px-1 text-slate-400 font-black">…</span>}
+                    </>
+                  )}
+
+                  {pageNumbers.map(p => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => goToPage(p, true)}
+                      className={`min-w-[36px] h-9 px-2.5 rounded-xl font-mono font-black transition-all cursor-pointer ${
+                        p === safePage
+                          ? 'bg-gradient-to-r from-cyan-600 to-sky-600 text-white shadow-md shadow-cyan-500/30 ring-2 ring-cyan-400/40'
+                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-cyan-500'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+
+                  {pageNumbers[pageNumbers.length - 1] < totalPages && (
+                    <>
+                      {pageNumbers[pageNumbers.length - 1] < totalPages - 1 && (
+                        <span className="px-1 text-slate-400 font-black">…</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => goToPage(totalPages, true)}
+                        className="min-w-[36px] h-9 px-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-cyan-500 font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        {totalPages}
+                      </button>
+                    </>
+                  )}
+
+                  {/* Next Page */}
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => goToPage(safePage + 1, true)}
+                    title="پەڕەی دواتر"
+                    className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:border-cyan-500 text-slate-700 dark:text-slate-200 transition-all cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+
+                  {/* Last Page */}
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => goToPage(totalPages, true)}
+                    title="کۆتا پەڕە"
+                    className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:border-cyan-500 text-slate-700 dark:text-slate-200 transition-all cursor-pointer"
+                  >
+                    <ChevronsLeft className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Direct Jump to Page Input */}
+                <form onSubmit={handleJumpPageSubmit} className="flex items-center gap-1.5 mr-1">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={jumpPageInput}
+                    onChange={(e) => setJumpPageInput(toLatinDigits(e.target.value).replace(/[^0-9]/g, ''))}
+                    placeholder={`1-${totalPages}`}
+                    className="w-16 px-2 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono font-bold text-slate-900 dark:text-white text-xs focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-800 dark:text-cyan-300 border border-cyan-500/30 font-black text-xs cursor-pointer"
+                  >
+                    بچۆ
+                  </button>
+                </form>
               </div>
             )}
           </div>
