@@ -78,6 +78,8 @@ export default function ExternalTrackingTab({
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'DONE' | 'PENDING'
   const [room19Filter, setRoom19Filter] = useState('ALL'); // 'ALL' | 'READY_FOR_ROOM19' | 'IN_ROOM19' | 'NOT_IN_ROOM19'
   const [caseFilter, setCaseFilter] = useState('ALL');
+  const [dateFilter, setDateFilter] = useState('ALL'); // 'ALL' | 'HAS_DATE' | 'NO_DATE' | specific DD/MM/YYYY
+  const [sortOrder, setSortOrder] = useState('newest'); // 'newest' (dated/latest rows first) | 'oldest' (Excel top-to-bottom)
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 50;
 
@@ -141,7 +143,9 @@ export default function ExternalTrackingTab({
     let pending = 0;
     let inRoom19 = 0;
     let readyForRoom19 = 0;
+    let withDate = 0;
     const caseCounts = new Map();
+    const dateCounts = new Map();
 
     indexedExternal.forEach(item => {
       const isDone = item.rec.status === 'DONE';
@@ -158,6 +162,19 @@ export default function ExternalTrackingTab({
       if (cs) {
         caseCounts.set(cs, (caseCounts.get(cs) || 0) + 1);
       }
+
+      const dt = String(item.rec.date || '').trim();
+      if (dt) {
+        withDate++;
+        const prev = dateCounts.get(dt);
+        const rIdx = Number(item.rec.rowIndex) || item.idx;
+        if (!prev) {
+          dateCounts.set(dt, { date: dt, count: 1, maxRow: rIdx });
+        } else {
+          prev.count++;
+          if (rIdx > prev.maxRow) prev.maxRow = rIdx;
+        }
+      }
     });
 
     const uniqueCases = Array.from(caseCounts.entries())
@@ -168,17 +185,21 @@ export default function ExternalTrackingTab({
         label: translateExternalCase(name, 'ku')?.label || name
       }));
 
-    return { total, done, pending, inRoom19, readyForRoom19, uniqueCases };
+    // Order unique dates newest-first by latest row appearance in the sheet
+    const uniqueDates = Array.from(dateCounts.values())
+      .sort((a, b) => b.maxRow - a.maxRow);
+
+    return { total, done, pending, inRoom19, readyForRoom19, withDate, withoutDate: total - withDate, uniqueCases, uniqueDates };
   }, [indexedExternal]);
 
-  // Filtered list
+  // Filtered & sorted list (defaults to newest rows first so dated entries appear immediately on Page 1!)
   const filteredItems = useMemo(() => {
     const rawQ = deferredSearch.trim();
     const qDigits = toLatinDigits(rawQ).replace(/[^0-9]/g, '');
     const qPhone = getExternalPhoneCore(rawQ);
     const qFuzzy = normalizeKurdishSimple(rawQ);
 
-    return indexedExternal.filter(item => {
+    const matched = indexedExternal.filter(item => {
       if (statusFilter === 'DONE' && item.rec.status !== 'DONE') return false;
       if (statusFilter === 'PENDING' && item.rec.status !== 'PENDING') return false;
 
@@ -187,6 +208,10 @@ export default function ExternalTrackingTab({
       if (room19Filter === 'READY_FOR_ROOM19' && (item.rec.status !== 'DONE' || item.room19Match)) return false;
 
       if (caseFilter !== 'ALL' && String(item.rec.caseReason || '').trim() !== caseFilter) return false;
+
+      if (dateFilter === 'HAS_DATE' && !item.dateStr) return false;
+      if (dateFilter === 'NO_DATE' && item.dateStr) return false;
+      if (dateFilter !== 'ALL' && dateFilter !== 'HAS_DATE' && dateFilter !== 'NO_DATE' && item.dateStr !== dateFilter) return false;
 
       if (rawQ) {
         const hitAcc = qDigits.length >= 3 && item.accSearch.includes(qDigits);
@@ -205,7 +230,23 @@ export default function ExternalTrackingTab({
 
       return true;
     });
-  }, [indexedExternal, deferredSearch, statusFilter, room19Filter, caseFilter]);
+
+    if (sortOrder === 'newest') {
+      matched.sort((a, b) => {
+        const rA = Number(a.rec.rowIndex) || a.idx;
+        const rB = Number(b.rec.rowIndex) || b.idx;
+        return rB - rA;
+      });
+    } else {
+      matched.sort((a, b) => {
+        const rA = Number(a.rec.rowIndex) || a.idx;
+        const rB = Number(b.rec.rowIndex) || b.idx;
+        return rA - rB;
+      });
+    }
+
+    return matched;
+  }, [indexedExternal, deferredSearch, statusFilter, room19Filter, caseFilter, dateFilter, sortOrder]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -457,7 +498,7 @@ export default function ExternalTrackingTab({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">
                 <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                   <div className="text-[11px] text-slate-500 font-bold">کۆی دۆسیەی پوخت</div>
                   <div className="text-lg font-black font-mono text-slate-900 dark:text-white">
@@ -474,6 +515,12 @@ export default function ExternalTrackingTab({
                   <div className="text-[11px] text-amber-800 dark:text-amber-300 font-bold">⏳ Pending (تەواو نەبووە)</div>
                   <div className="text-lg font-black font-mono text-amber-800 dark:text-amber-300">
                     {pendingUpload.stats.pendingCount.toLocaleString('en-US')}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-500/30">
+                  <div className="text-[11px] text-sky-800 dark:text-sky-300 font-bold">📅 بەرواردار</div>
+                  <div className="text-lg font-black font-mono text-sky-800 dark:text-sky-300">
+                    {(pendingUpload.stats.withDateCount || 0).toLocaleString('en-US')}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-300 dark:border-cyan-500/30">
@@ -522,15 +569,15 @@ export default function ExternalTrackingTab({
 
       {/* 5 Clickable KPI Cards (100% Isolated External Dataset) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <button
-          type="button"
-          onClick={() => { setStatusFilter('ALL'); setRoom19Filter('ALL'); setCaseFilter('ALL'); setCurrentPage(1); }}
-          className={`p-4 rounded-2xl border text-right transition-all cursor-pointer ${
-            statusFilter === 'ALL' && room19Filter === 'ALL' && caseFilter === 'ALL'
-              ? 'bg-cyan-500/15 border-cyan-500 ring-2 ring-cyan-500/30 shadow-md'
-              : 'bg-white/90 dark:bg-slate-900/90 border-slate-200 dark:border-slate-800 hover:border-cyan-400'
-          }`}
-        >
+          <button
+            type="button"
+            onClick={() => { setStatusFilter('ALL'); setRoom19Filter('ALL'); setCaseFilter('ALL'); setDateFilter('ALL'); setCurrentPage(1); }}
+            className={`p-4 rounded-2xl border text-right transition-all cursor-pointer ${
+              statusFilter === 'ALL' && room19Filter === 'ALL' && caseFilter === 'ALL' && dateFilter === 'ALL'
+                ? 'bg-cyan-500/15 border-cyan-500 ring-2 ring-cyan-500/30 shadow-md'
+                : 'bg-white/90 dark:bg-slate-900/90 border-slate-200 dark:border-slate-800 hover:border-cyan-400'
+            }`}
+          >
           <div className="text-xs font-bold text-slate-500 dark:text-slate-400">کۆی داتای دەرەکی</div>
           <div className="text-2xl font-black font-mono text-slate-900 dark:text-white mt-1">
             {stats.total.toLocaleString('en-US')}
@@ -642,6 +689,30 @@ export default function ExternalTrackingTab({
             <option value="DONE">✅ تەواوبووە - Done ({stats.done})</option>
             <option value="PENDING">⏳ تەواو نەبووە - Pending ({stats.pending})</option>
           </select>
+
+          <select
+            value={dateFilter}
+            onChange={(e) => { setDateFilter(e.target.value); setCurrentPage(1); }}
+            className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-cyan-500 max-w-[220px]"
+          >
+            <option value="ALL">📅 هەموو بەروارەکان ({stats.withDate} بەرواردار)</option>
+            <option value="HAS_DATE">📅 تەنها ئەوانەی بەرواریان هەیە ({stats.withDate})</option>
+            <option value="NO_DATE">بێ بەروار لە ئێکسڵ ({stats.withoutDate})</option>
+            {stats.uniqueDates.map(d => (
+              <option key={d.date} value={d.date}>
+                {d.date} ({d.count})
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => { setSortOrder(prev => prev === 'newest' ? 'oldest' : 'newest'); setCurrentPage(1); }}
+            className="px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-cyan-500/20 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-black cursor-pointer whitespace-nowrap"
+            title="گۆڕینی ڕیزبەندی پیشاندان"
+          >
+            {sortOrder === 'newest' ? '⬇️ تازەترین یەکەم' : '⬆️ کۆنترین یەکەم'}
+          </button>
 
           <select
             value={caseFilter}

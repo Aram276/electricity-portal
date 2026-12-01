@@ -27,6 +27,19 @@ function isLikelyNoteOrGroup(text) {
   return GROUP_OR_NOTE_PATTERNS.some(re => re.test(t));
 }
 
+function normalizeDdMmYyyy(p1Raw, p2Raw, yrRaw) {
+  let n1 = parseInt(p1Raw, 10);
+  let n2 = parseInt(p2Raw, 10);
+  const yr = String(yrRaw).length === 2 ? `20${yrRaw}` : String(yrRaw);
+  // If Excel formatted US MM/DD/YY where day > 12 (e.g. '11/15/26'), flip to DD/MM/YYYY ('15/11/2026')
+  if (n2 > 12 && n1 >= 1 && n1 <= 12) {
+    const tmp = n1;
+    n1 = n2;
+    n2 = tmp;
+  }
+  return `${String(n1).padStart(2, '0')}/${String(n2).padStart(2, '0')}/${yr}`;
+}
+
 /**
  * Normalize an Excel date cell (handling both formatted DD/MM/YY strings and numeric serials).
  * Note: In Iraq/Kurdistan Excel sheets, employees type DD/MM/YYYY which Excel often parses with US locale
@@ -35,20 +48,17 @@ function isLikelyNoteOrGroup(text) {
 function formatExcelDateCell(rawVal, worksheet, rowIdx, colIdx) {
   if (rawVal === undefined || rawVal === null || rawVal === '') return '';
 
-  // For numeric Excel date serials, prefer Excel's displayed formatted text (.w) to avoid US MM/DD inversion!
-  if (typeof rawVal === 'number' && rawVal > 20000 && rawVal < 80000) {
+  // Reject stray tiny numbers in the Date column (e.g. accidental '1' in row 700)
+  if (typeof rawVal === 'number') {
+    if (rawVal < 20000 || rawVal > 80000) return '';
     try {
       const addr = XLSX.utils.encode_cell({ r: rowIdx, c: colIdx });
       const cell = worksheet ? worksheet[addr] : null;
       if (cell && cell.w && String(cell.w).trim()) {
         const w = toLatinDigits(String(cell.w).trim());
-        // Expand short 2-digit year e.g. '1/11/26' -> '01/11/2026'
         const m = w.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
         if (m) {
-          const p1 = m[1].padStart(2, '0');
-          const p2 = m[2].padStart(2, '0');
-          const yr = m[3].length === 2 ? `20${m[3]}` : m[3];
-          return `${p1}/${p2}/${yr}`;
+          return normalizeDdMmYyyy(m[1], m[2], m[3]);
         }
         return w;
       }
@@ -57,16 +67,22 @@ function formatExcelDateCell(rawVal, worksheet, rowIdx, colIdx) {
         return `${String(parsed.d).padStart(2, '0')}/${String(parsed.m).padStart(2, '0')}/${parsed.y}`;
       }
     } catch (e) {}
+    return '';
   }
 
   const str = toLatinDigits(String(rawVal)).trim();
-  if (!str) return '';
+  if (!str || /^\d{1,4}$/.test(str)) return '';
+
+  // Handle YYYY-MM-DD
+  const iso = str.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
+  if (iso) {
+    return `${iso[3].padStart(2, '0')}/${iso[2].padStart(2, '0')}/${iso[1]}`;
+  }
+
+  // Handle DD/MM/YYYY or MM/DD/YY
   const m = str.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
   if (m) {
-    const p1 = m[1].padStart(2, '0');
-    const p2 = m[2].padStart(2, '0');
-    const yr = m[3].length === 2 ? `20${m[3]}` : m[3];
-    return `${p1}/${p2}/${yr}`;
+    return normalizeDdMmYyyy(m[1], m[2], m[3]);
   }
   return str;
 }
@@ -224,6 +240,7 @@ export function parseExternalTrackingBuffer(arrayBuffer) {
   const { records, duplicatesMerged } = mergeExternalTrackingLists([], parsedRows);
   const doneCount = records.filter(x => x.status === 'DONE').length;
   const pendingCount = records.filter(x => x.status === 'PENDING').length;
+  const withDateCount = records.filter(x => Boolean(x.date)).length;
 
   return {
     records,
@@ -234,6 +251,7 @@ export function parseExternalTrackingBuffer(arrayBuffer) {
       duplicatesMerged,
       doneCount,
       pendingCount,
+      withDateCount,
       convertedCalledCount,
       skippedEmptyRows
     }
