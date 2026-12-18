@@ -36,6 +36,11 @@ import { STATUS_CONFIG, getRecordKYC } from '../constants/status';
 import { formatKurdistanDateTime, getKurdistanDate, getKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import { exportToExcel } from '../utils/excelHelper';
 import { generateWhatsAppUrl } from '../utils/whatsappHelper';
+import {
+  buildArchiveSearchIndex,
+  parseSmartQuery,
+  scoreArchiveSearchIndex,
+} from '../utils/smartSearchEngine';
 
 function matchFlexiblePhone(recordPhone, searchPhoneQuery) {
   if (!recordPhone || !searchPhoneQuery) return false;
@@ -170,6 +175,8 @@ export const SPECIAL_CATEGORIES = {
 export default function SpecialFilesTab({
   records = [],
   activeStaff,
+  initialSearch = '',
+  initialSearchNonce = 0,
   onSaveRecord,
   onBatchEditRecords,
   onOpenEditModal,
@@ -187,12 +194,18 @@ export default function SpecialFilesTab({
   // View states
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
   const [isFormOpen, setIsFormOpen] = useState(Boolean(allowCreate));
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(() => initialSearch || '');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [selectedIds, setSelectedIds] = useState([]);
   const [editingRecord, setEditingRecord] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
+
+  useEffect(() => {
+    if (initialSearchNonce && initialSearch) {
+      setSearchTerm(initialSearch);
+    }
+  }, [initialSearch, initialSearchNonce]);
 
   // Filter only Special Records
   const specialRecords = useMemo(() => {
@@ -306,45 +319,34 @@ export default function SpecialFilesTab({
     setTimeout(() => setSuccessMsg(null), 3000);
   };
 
-  // Filtered Special Records
+  const indexedSpecialRecords = useMemo(
+    () => specialRecords.map((r) => ({ r, idx: buildArchiveSearchIndex(r) })),
+    [specialRecords]
+  );
+
+  // Filtered & Ranked Special Records (Unified Ultra-Smart Search Engine)
   const filteredSpecialRecords = useMemo(() => {
-    const rawSearch = searchTerm.trim();
-    const latinQ = toLatinDigits(rawSearch);
-    const fuzzyQ = normalizeKurdishFuzzy(rawSearch);
-    const cleanDigitsQ = latinQ.replace(/[^0-9]/g, '');
+    const pq = parseSmartQuery(searchTerm);
+    const scored = [];
 
-    return specialRecords.filter(r => {
-      // Status Filter
-      if (statusFilter !== 'ALL' && r.status !== statusFilter) {
-        return false;
+    for (const { r, idx } of indexedSpecialRecords) {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) continue;
+      if (categoryFilter !== 'ALL' && r.specialCategory !== categoryFilter) continue;
+
+      if (!pq.isEmpty) {
+        const { score } = scoreArchiveSearchIndex(idx, pq, 'ALL');
+        if (score <= 0) continue;
+        scored.push({ r, score });
+      } else {
+        scored.push({ r, score: 0 });
       }
+    }
 
-      // Category Filter
-      if (categoryFilter !== 'ALL' && r.specialCategory !== categoryFilter) {
-        return false;
-      }
-
-      // Search Filter
-      if (rawSearch) {
-        const fuzzyName = normalizeKurdishFuzzy(r.citizenName || '');
-        const fileStr = String(r.fileNumber || '').trim().toLowerCase();
-        const accStr = toLatinDigits(String(r.accountNumber || '')).trim();
-        const fuzzyNote = normalizeKurdishFuzzy(r.specialNote || r.notes || '');
-
-        const matchName = fuzzyName.includes(fuzzyQ);
-        const matchFile = cleanDigitsQ && (fileStr === cleanDigitsQ || fileStr.includes(cleanDigitsQ) || fileStr.includes(fuzzyQ));
-        const matchAcc = cleanDigitsQ && accStr.includes(cleanDigitsQ);
-        const matchPhone = matchFlexiblePhone(r.phoneNumber, rawSearch);
-        const matchNote = fuzzyNote.includes(fuzzyQ);
-
-        if (!matchName && !matchFile && !matchAcc && !matchPhone && !matchNote) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [specialRecords, searchTerm, statusFilter, categoryFilter]);
+    if (!pq.isEmpty) {
+      scored.sort((a, b) => b.score - a.score);
+    }
+    return scored.map((s) => s.r);
+  }, [indexedSpecialRecords, searchTerm, statusFilter, categoryFilter]);
 
   // Metrics
   const stats = useMemo(() => {

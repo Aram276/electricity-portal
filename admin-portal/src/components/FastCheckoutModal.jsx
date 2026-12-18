@@ -18,6 +18,11 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { getKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
+import {
+  buildArchiveSearchIndex,
+  parseSmartQuery,
+  scoreArchiveSearchIndex,
+} from '../utils/smartSearchEngine';
 
 function matchFlexiblePhone(recordPhone, searchPhoneQuery) {
   if (!recordPhone || !searchPhoneQuery) return false;
@@ -105,44 +110,24 @@ export default function FastCheckoutModal({ isOpen, onClose, records = [], onDel
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Compute matched candidates from records (prioritizing exact matches)
+  const indexedRecords = useMemo(
+    () => (records || []).map((r) => ({ r, idx: buildArchiveSearchIndex(r) })),
+    [records]
+  );
+
+  // Compute matched candidates from records using unified Ultra-Smart Engine (Kurdish<->Arabic, multi-phone, multi-account, typos)
   const candidates = useMemo(() => {
-    const raw = (query || '').trim();
-    if (!raw) return [];
-    const latinQ = toLatinDigits(raw);
-    const fuzzyQ = normalizeKurdishFuzzy(raw);
-    const compactFuzzyQ = fuzzyQ.replace(/\s+/g, '');
-    const cleanDigitsQ = latinQ.replace(/[^0-9]/g, '');
+    const pq = parseSmartQuery(query);
+    if (pq.isEmpty) return [];
 
-    const matches = (records || []).filter(r => {
-      const fNum = String(r.fileNumber || '').trim();
-      const acc = toLatinDigits(String(r.accountNumber || '')).trim();
-      const fuzzyName = normalizeKurdishFuzzy(r.citizenName || '');
-      const compactName = fuzzyName.replace(/\s+/g, '');
-
-      // Exact file match
-      if (cleanDigitsQ && fNum === cleanDigitsQ) return true;
-      // Phone match (Flexible Iraqi match: 0750, 750, or core 4941883)
-      if (matchFlexiblePhone(r.phoneNumber, raw)) return true;
-      // Account match
-      if (cleanDigitsQ && acc.includes(cleanDigitsQ)) return true;
-      // File number partial
-      if (cleanDigitsQ && fNum.includes(cleanDigitsQ)) return true;
-      // Name match
-      if (fuzzyQ && (fuzzyName.includes(fuzzyQ) || compactName.includes(compactFuzzyQ))) return true;
-
-      return false;
-    });
-
-    // Sort so exact file number match is always first
-    return matches.sort((a, b) => {
-      const fA = String(a.fileNumber || '').trim();
-      const fB = String(b.fileNumber || '').trim();
-      if (fA === cleanDigitsQ) return -1;
-      if (fB === cleanDigitsQ) return 1;
-      return 0;
-    }).slice(0, 8);
-  }, [query, records]);
+    const scored = [];
+    for (const { r, idx } of indexedRecords) {
+      const { score } = scoreArchiveSearchIndex(idx, pq, 'ALL');
+      if (score > 0) scored.push({ r, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 8).map((s) => s.r);
+  }, [query, indexedRecords]);
 
   // Auto-select candidate if exact match or single match exists
   useEffect(() => {

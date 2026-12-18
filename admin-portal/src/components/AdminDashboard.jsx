@@ -43,6 +43,17 @@ import {
 import { STATUS_CONFIG, FILE_TYPES, KYC_CONFIG, getRecordKYC } from '../constants/status';
 import { exportToExcel } from '../utils/excelHelper';
 import { getKurdistanDateTime, getKurdistanDate, formatKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
+import {
+  buildArchiveSearchIndex,
+  buildExternalSearchIndex,
+  clearRecentSearches,
+  getRecentSearches,
+  MATCH_REASON_LABELS,
+  parseSmartQuery,
+  saveRecentSearch,
+  scoreArchiveSearchIndex,
+  scoreExternalSearchIndex,
+} from '../utils/smartSearchEngine';
 import RoonakiLogo from './RoonakiLogo';
 import DailyIntake from './DailyIntake';
 import SettingsTab from './SettingsTab';
@@ -56,7 +67,7 @@ import ArchiveBoxesModal from './ArchiveBoxesModal';
 import TrashTab from './TrashTab';
 import { generateWhatsAppUrl } from '../utils/whatsappHelper';
 import { logActivity } from '../utils/cloudSync';
-import { MessageSquare, BarChart3, ExternalLink, Send, History } from 'lucide-react';
+import { MessageSquare, BarChart3, ExternalLink, Send, History, Ticket, SearchCheck } from 'lucide-react';
 import {
   getStaffRole,
   canCreate,
@@ -73,87 +84,7 @@ import {
 
 const AnalyticsTab = lazy(() => import('./AnalyticsTab'));
 const ExternalTrackingTab = lazy(() => import('./ExternalTrackingTab'));
-
-// Ultra-Smart Kurdish fuzzy text normalizer
-function normalizeKurdishFuzzy(str) {
-  if (!str) return '';
-  return toLatinDigits(str)
-    .toLowerCase()
-    .replace(/[ڕ]/g, 'ر')
-    .replace(/[ڵ]/g, 'ل')
-    .replace(/[يىئێی]/g, 'ی')
-    .replace(/[ك]/g, 'ک')
-    .replace(/[ةه]/g, 'ە')
-    .replace(/[ۆو]/g, 'و')
-    .replace(/[أإآا]/g, 'ا')
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-    .trim();
-}
-
-/**
- * Ultra-Flexible Iraqi Phone Matcher
- * Matches regardless of:
- * - Leading 0 (e.g. searching "07504941883" matches "7504941883" and vice-versa)
- * - Country code (00964, +964, 964)
- * - Suffix / Core subscriber number (e.g. searching "4941883" matches "07504941883")
- * - Kurdish / Arabic numerals (٠٧٥٠...)
- * - Spaces, dashes, separators
- */
-function matchFlexiblePhone(recordPhone, searchPhoneQuery) {
-  if (!recordPhone || !searchPhoneQuery) return false;
-  
-  const rawRec = toLatinDigits(String(recordPhone));
-  const rawQ = toLatinDigits(String(searchPhoneQuery));
-  
-  const recDigits = rawRec.replace(/[^0-9]/g, '');
-  const qDigits = rawQ.replace(/[^0-9]/g, '');
-  
-  if (!recDigits || !qDigits) return false;
-  
-  // Need at least 2 digits to check phone match
-  if (qDigits.length < 2) return false;
-
-  // 1. Direct substring match (e.g. "4941883" inside "07504941883" or "7504941883")
-  if (recDigits.includes(qDigits)) return true;
-  if (qDigits.includes(recDigits) && recDigits.length >= 7) return true;
-
-  // 2. Strip Iraqi prefixes: 00964, 964, or leading 0
-  const normalizeIraqi = (str) => {
-    let s = str;
-    if (s.startsWith('00964')) s = s.slice(5);
-    else if (s.startsWith('964')) s = s.slice(3);
-    if (s.startsWith('0')) s = s.slice(1);
-    return s;
-  };
-
-  const recCore = normalizeIraqi(recDigits);
-  const qCore = normalizeIraqi(qDigits);
-
-  if (recCore && qCore) {
-    if (recCore.includes(qCore)) return true;
-    if (qCore.includes(recCore) && recCore.length >= 7) return true;
-  }
-
-  // 3. Match without leading zeros (e.g. "0750..." with "750...")
-  const recNoZero = recDigits.replace(/^0+/, '');
-  const qNoZero = qDigits.replace(/^0+/, '');
-  if (recNoZero && qNoZero) {
-    if (recNoZero.includes(qNoZero)) return true;
-    if (qNoZero.includes(recNoZero) && recNoZero.length >= 7) return true;
-  }
-
-  // 4. Suffix matching (e.g. user typed last 4, 5, 6, 7 digits like "4941883")
-  if (qDigits.length >= 3) {
-    if (recDigits.endsWith(qDigits) || recCore.endsWith(qDigits) || recNoZero.endsWith(qDigits)) {
-      return true;
-    }
-    if (qCore.length >= 3 && (recCore.endsWith(qCore) || recDigits.endsWith(qCore))) {
-      return true;
-    }
-  }
-
-  return false;
-}
+const QueueManagerTab = lazy(() => import('./QueueManagerTab'));
 
 // Instant Zero-Jank Counter (eliminates 7 simultaneous 60FPS React setState loops)
 function AnimatedCounter({ value }) {
@@ -418,25 +349,54 @@ export default function AdminDashboard({
   onToggleExternalStatus,
   onClearExternalTracking,
   onPromoteExternalToRoom19,
+  onShowToast,
   isSidebarOpen: externalIsSidebarOpen,
   setIsSidebarOpen: externalSetIsSidebarOpen
 }) {
   const [activeTab, setActiveTab] = useState('records');
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchScope, setSearchScope] = useState('ALL'); // 'ALL' | 'NAME' | 'PHONE' | 'ACCOUNT' | 'FILE'
+  const [recentSearches, setRecentSearches] = useState(() => getRecentSearches());
+  const [crossTabQuery, setCrossTabQuery] = useState({ tab: '', term: '', nonce: 0 });
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const searchInputRef = useRef(null);
   const deferredSearchTerm = useDeferredValue(searchTerm); // Prevents UI typing lag
 
-  // Listen to smart scanner search event
+  // Listen to smart scanner search event + Ctrl+K / '/' quick focus shortcut
   useEffect(() => {
     const handleScannerSearch = (e) => {
       if (e?.detail) {
         setSearchTerm(String(e.detail));
+        setSearchScope('ALL');
         setActiveTab('records');
       }
     };
+    const handleGlobalKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveTab('records');
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 40);
+      }
+    };
     window.addEventListener('smart_scanner_search', handleScannerSearch);
-    return () => window.removeEventListener('smart_scanner_search', handleScannerSearch);
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => {
+      window.removeEventListener('smart_scanner_search', handleScannerSearch);
+      window.removeEventListener('keydown', handleGlobalKey);
+    };
   }, []);
+
+  const jumpToCrossTabSearch = (targetTab, term) => {
+    const clean = String(term || '').trim();
+    if (clean) {
+      setRecentSearches(saveRecentSearch(clean));
+    }
+    setCrossTabQuery({ tab: targetTab, term: clean, nonce: Date.now() });
+    setActiveTab(targetTab);
+  };
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [dataFilter, setDataFilter] = useState('ALL'); // 'ALL' | 'YELLOW_FOLDER' | 'PAPER' | 'KYC_DONE' | 'KYC_PENDING' | ...
@@ -577,7 +537,7 @@ export default function AdminDashboard({
   // Reset to page 1 whenever filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [deferredSearchTerm, statusFilter, dataFilter, pageSize]);
+  }, [deferredSearchTerm, searchScope, statusFilter, dataFilter, pageSize]);
 
   // Compute Metrics & Data Quality Stats (Memoized)
   const stats = useMemo(() => {
@@ -665,20 +625,12 @@ export default function AdminDashboard({
     };
   }, [records]);
 
-  // Pre-index records ONCE when records change so typing/filtering/sorting stays <1ms
+  // Pre-index records ONCE when records change so smart Kurdish/Phone/Account search stays <2ms
   const indexedRecords = useMemo(() => {
     const safeRecords = Array.isArray(records) ? records : [];
     return safeRecords.map(record => {
       if (!record) return null;
-      const fileStr = String(record.fileNumber || '').trim();
-      const fileLower = fileStr.toLowerCase();
-      const accStr = toLatinDigits(String(record.accountNumber || '')).trim();
-      const phoneDigits = toLatinDigits(String(record.phoneNumber || '')).replace(/[^0-9]/g, '');
-      const phoneCore = phoneDigits.replace(/^(00964|964|0)+/, '');
-      const phoneNoZero = phoneDigits.replace(/^0+/, '');
-      const fuzzyName = normalizeKurdishFuzzy(record.citizenName || '');
-      const compactName = fuzzyName.replace(/\s+/g, '');
-      const fuzzyReceiver = normalizeKurdishFuzzy(record.receiverName || '');
+      const searchIdx = buildArchiveSearchIndex(record);
       const isPhoneMissing = !record.phoneNumber || record.phoneNumber === 'نیە' || record.phoneNumber.trim() === '';
       const isIdMissing = !record.accountNumber || record.accountNumber === 'نیە' || record.accountNumber.trim() === '' || record.accountNumber === '-';
       const hasReceiver = Boolean(record.receiverName && record.receiverName.trim() !== '');
@@ -690,15 +642,7 @@ export default function AdminDashboard({
 
       return {
         record,
-        fileStr,
-        fileLower,
-        accStr,
-        phoneDigits,
-        phoneCore,
-        phoneNoZero,
-        fuzzyName,
-        compactName,
-        fuzzyReceiver,
+        searchIdx,
         isPhoneMissing,
         isIdMissing,
         hasReceiver,
@@ -708,18 +652,27 @@ export default function AdminDashboard({
     }).filter(Boolean);
   }, [records]);
 
-  // Filtered & Sorted Records (Pre-indexed O(N) filter + single-pass score calculation)
-  const filteredRecords = useMemo(() => {
-    const rawSearch = deferredSearchTerm.trim();
-    const latinQ = rawSearch ? toLatinDigits(rawSearch) : '';
-    const fuzzyQ = rawSearch ? normalizeKurdishFuzzy(rawSearch) : '';
-    const compactFuzzyQ = fuzzyQ ? fuzzyQ.replace(/\s+/g, '') : '';
-    const cleanDigitsQ = latinQ ? latinQ.replace(/[^0-9]/g, '') : '';
-    const qCore = cleanDigitsQ ? cleanDigitsQ.replace(/^(00964|964|0)+/, '') : '';
-    const qNoZero = cleanDigitsQ ? cleanDigitsQ.replace(/^0+/, '') : '';
-    const hasPhoneQuery = cleanDigitsQ.length >= 2;
+  const parsedSearchQuery = useMemo(
+    () => parseSmartQuery(deferredSearchTerm),
+    [deferredSearchTerm]
+  );
 
+  // Pre-index external & trash records once for instant cross-tab discovery banner
+  const indexedExternalQuick = useMemo(() => {
+    if (!Array.isArray(externalRecords) || externalRecords.length === 0) return [];
+    return externalRecords.map((r) => buildExternalSearchIndex(r)).filter(Boolean);
+  }, [externalRecords]);
+
+  const indexedTrashQuick = useMemo(() => {
+    if (!Array.isArray(trashRecords) || trashRecords.length === 0) return [];
+    return trashRecords.map((r) => buildArchiveSearchIndex(r)).filter(Boolean);
+  }, [trashRecords]);
+
+  // Filtered & Sorted Records (Unified Ultra-Smart Engine: Kurdish<->Arabic bridge + Multi-Phone + Multi-Account + Typo Tolerance)
+  const { filteredRecords, matchReasonsMap } = useMemo(() => {
+    const pq = parsedSearchQuery;
     const matches = [];
+    const reasonsMap = new Map();
 
     for (let i = 0; i < indexedRecords.length; i++) {
       const item = indexedRecords[i];
@@ -757,38 +710,11 @@ export default function AdminDashboard({
         if (dataFilter === 'INCOMPLETE' && (!item.isPhoneMissing && !item.isIdMissing && item.hasRealName)) continue;
       }
 
-      // Fast Pre-Indexed Search Matching + Single-Pass Score
-      if (rawSearch) {
-        const matchName = Boolean(fuzzyQ && (item.fuzzyName.includes(fuzzyQ) || item.compactName.includes(compactFuzzyQ)));
-        const matchFile = Boolean(cleanDigitsQ && (item.fileLower === cleanDigitsQ || item.fileLower === compactFuzzyQ || item.fileLower.includes(cleanDigitsQ)));
-        const matchAcc = Boolean(cleanDigitsQ && item.accStr.includes(cleanDigitsQ));
-        const matchReceiver = Boolean(fuzzyQ && item.fuzzyReceiver.includes(fuzzyQ));
-
-        let matchPhone = false;
-        if (hasPhoneQuery && item.phoneDigits) {
-          if (item.phoneDigits.includes(cleanDigitsQ) || (cleanDigitsQ.includes(item.phoneDigits) && item.phoneDigits.length >= 7)) {
-            matchPhone = true;
-          } else if (item.phoneCore && qCore && (item.phoneCore.includes(qCore) || (qCore.includes(item.phoneCore) && item.phoneCore.length >= 7))) {
-            matchPhone = true;
-          } else if (item.phoneNoZero && qNoZero && (item.phoneNoZero.includes(qNoZero) || (qNoZero.includes(item.phoneNoZero) && item.phoneNoZero.length >= 7))) {
-            matchPhone = true;
-          } else if (cleanDigitsQ.length >= 3 && (item.phoneDigits.endsWith(cleanDigitsQ) || item.phoneCore.endsWith(cleanDigitsQ) || item.phoneNoZero.endsWith(cleanDigitsQ) || (qCore.length >= 3 && (item.phoneCore.endsWith(qCore) || item.phoneDigits.endsWith(qCore))))) {
-            matchPhone = true;
-          }
-        }
-
-        if (!matchName && !matchFile && !matchAcc && !matchPhone && !matchReceiver) {
-          continue;
-        }
-
-        let score = 0;
-        if (cleanDigitsQ && item.fileStr === cleanDigitsQ) score += 1000;
-        if (qCore && (item.phoneCore === qCore || item.phoneDigits === cleanDigitsQ)) score += 950;
-        else if (cleanDigitsQ.length >= 4 && (item.phoneCore.endsWith(cleanDigitsQ) || item.phoneDigits.endsWith(cleanDigitsQ))) score += 800;
-        if (cleanDigitsQ && item.accStr === cleanDigitsQ) score += 700;
-        if (fuzzyQ && item.fuzzyName === fuzzyQ) score += 600;
-        else if (fuzzyQ && item.fuzzyName.startsWith(fuzzyQ)) score += 400;
-
+      // Ultra-Smart Pre-Indexed Search Scoring
+      if (!pq.isEmpty) {
+        const { score, matchedBy } = scoreArchiveSearchIndex(item.searchIdx, pq, searchScope);
+        if (score <= 0) continue;
+        reasonsMap.set(record.id, matchedBy);
         matches.push({ record, score });
       } else {
         matches.push({ record, score: 0 });
@@ -808,7 +734,7 @@ export default function AdminDashboard({
         : String(valB).localeCompare(String(valA));
     };
 
-    if (rawSearch) {
+    if (!pq.isEmpty) {
       matches.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
         return compareByField(a.record, b.record);
@@ -825,8 +751,37 @@ export default function AdminDashboard({
       matches.sort((a, b) => compareByField(a.record, b.record));
     }
 
-    return matches.map(m => m.record);
-  }, [indexedRecords, deferredSearchTerm, statusFilter, dataFilter, sortField, sortOrder]);
+    return { filteredRecords: matches.map(m => m.record), matchReasonsMap: reasonsMap };
+  }, [indexedRecords, parsedSearchQuery, searchScope, statusFilter, dataFilter, sortField, sortOrder]);
+
+  // Cross-Database Smart Discovery: automatically detects matches in VIP, External Excel, & Trash!
+  const crossTabHits = useMemo(() => {
+    if (parsedSearchQuery.isEmpty) return { special: 0, external: 0, trash: 0 };
+    let special = 0;
+    if (dataFilter !== 'SPECIAL_ONLY') {
+      for (let i = 0; i < indexedRecords.length; i++) {
+        const item = indexedRecords[i];
+        if (!item.record.isSpecial) continue;
+        if (scoreArchiveSearchIndex(item.searchIdx, parsedSearchQuery, searchScope).score > 0) {
+          special++;
+        }
+      }
+    }
+    let external = 0;
+    const extScope = searchScope === 'FILE' ? 'ALL' : searchScope;
+    for (let i = 0; i < indexedExternalQuick.length; i++) {
+      if (scoreExternalSearchIndex(indexedExternalQuick[i], parsedSearchQuery, extScope).score > 0) {
+        external++;
+      }
+    }
+    let trash = 0;
+    for (let i = 0; i < indexedTrashQuick.length; i++) {
+      if (scoreArchiveSearchIndex(indexedTrashQuick[i], parsedSearchQuery, searchScope).score > 0) {
+        trash++;
+      }
+    }
+    return { special, external, trash };
+  }, [parsedSearchQuery, searchScope, dataFilter, indexedRecords, indexedExternalQuick, indexedTrashQuick]);
 
   // Pagination Slice
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
@@ -951,40 +906,68 @@ export default function AdminDashboard({
         <div className="absolute -bottom-10 -left-10 w-72 h-36 bg-gradient-to-tr from-sky-500/20 via-sky-400/5 to-transparent rounded-full blur-2xl pointer-events-none" />
         
         <div className="relative z-10 space-y-1">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/15 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 text-xs font-black border border-amber-500/40 backdrop-blur-md mb-1.5 shadow-md shadow-amber-500/10">
-            <Zap className="w-4 h-4 fill-amber-500 text-amber-500 shrink-0 electric-zap-pulse" />
-            <span>پەنێڵی بەڕێوەبردن | فرۆشیاری وزە ٢ • ژووری ١٩</span>
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-3 flex-wrap">
-            <span>بەڕێوەبردنی فایلەکانی دائیرەی کارەبا</span>
-            <span className="text-sm font-black px-3.5 py-1 rounded-2xl bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono shadow-xs">
-              {records.length} دۆسیە
-            </span>
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium">
-            جیاکردنەوەی فایلی زەرد 📁 و ئەوراق 📄، پەڕەبەندی خێرا، پشکنینی OCR و بەڕێوەبردنی گشتی
-          </p>
+          {activeTab === 'queue' ? (
+            <>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/15 dark:bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-black border border-amber-500/40 backdrop-blur-md mb-1.5 shadow-md shadow-amber-500/10">
+                <Ticket className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>سیستەمی ئەلیکترۆنی بلیت | بەڕێوبەرایەتی فرۆشیاری وزە ٢</span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-3 flex-wrap">
+                <span>بەڕێوەبردنی بلیت و سڕەی ژوورەکان</span>
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium">
+                ڕاکێشانی بلیت (Kiosk)، بانگهێشتی دەنگی دوو-زمانە (کوردی و عەرەبی)، شاشەی هۆڵ و پشکنینی سڕە بە کلیک
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/15 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 text-xs font-black border border-amber-500/40 backdrop-blur-md mb-1.5 shadow-md shadow-amber-500/10">
+                <Zap className="w-4 h-4 fill-amber-500 text-amber-500 shrink-0 electric-zap-pulse" />
+                <span>پەنێڵی بەڕێوەبردن | فرۆشیاری وزە ٢ • ژووری ١٩</span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-3 flex-wrap">
+                <span>بەڕێوەبردنی فایلەکانی دائیرەی کارەبا</span>
+                <span className="text-sm font-black px-3.5 py-1 rounded-2xl bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono shadow-xs">
+                  {records.length} دۆسیە
+                </span>
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium">
+                جیاکردنەوەی فایلی زەرد 📁 و ئەوراق 📄، پەڕەبەندی خێرا، پشکنینی OCR و بەڕێوەبردنی گشتی
+              </p>
+            </>
+          )}
         </div>
 
         <div className="relative z-10 flex items-center gap-2.5 flex-wrap">
-          {/* Quick 1-click toggle to Isolated External Tracking Tab */}
-          <button
-            type="button"
-            onClick={() => setActiveTab(prev => prev === 'external' ? 'records' : 'external')}
-            className={`px-3.5 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 border transition-all cursor-pointer shadow-md active:scale-95 ${
-              activeTab === 'external'
-                ? 'bg-amber-500 text-slate-950 border-amber-400'
-                : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-800 dark:text-cyan-300 border-cyan-500/40'
-            }`}
-          >
-            <FileSpreadsheet className="w-4 h-4 shrink-0" />
-            <span>{activeTab === 'external' ? 'گەڕانەوە بۆ ژووری ١٩' : '📋 داتای دەرەکی (ئێکسڵی ڕۆژانە)'}</span>
-            {activeTab !== 'external' && (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-black bg-cyan-500/25 text-cyan-900 dark:text-cyan-200">
-                {externalRecords.length}
-              </span>
-            )}
-          </button>
+          {activeTab === 'queue' ? (
+            <button
+              type="button"
+              onClick={() => setActiveTab('records')}
+              className="px-3.5 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 border transition-all cursor-pointer shadow-md active:scale-95 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white border-slate-700"
+            >
+              <Layers className="w-4 h-4 shrink-0 text-amber-400" />
+              <span>گەڕانەوە بۆ دۆسیەکان</span>
+            </button>
+          ) : (
+            /* Quick 1-click toggle to Isolated External Tracking Tab */
+            <button
+              type="button"
+              onClick={() => setActiveTab(prev => prev === 'external' ? 'records' : 'external')}
+              className={`px-3.5 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 border transition-all cursor-pointer shadow-md active:scale-95 ${
+                activeTab === 'external'
+                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                  : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-800 dark:text-cyan-300 border-cyan-500/40'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>{activeTab === 'external' ? 'گەڕانەوە بۆ ژووری ١٩' : '📋 داتای دەرەکی (ئێکسڵی ڕۆژانە)'}</span>
+              {activeTab !== 'external' && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-black bg-cyan-500/25 text-cyan-900 dark:text-cyan-200">
+                  {externalRecords.length}
+                </span>
+              )}
+            </button>
+          )}
 
           {/* Active View Indicator Badge */}
           <div className="px-4 py-2.5 rounded-2xl ios-glass border border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-white text-xs font-black flex items-center gap-2.5 shadow-md">
@@ -994,6 +977,7 @@ export default function AdminDashboard({
             </span>
             <span>
               {activeTab === 'records' && 'گشت فایلەکان (خشتە)'}
+              {activeTab === 'queue' && '🎟️ سیستەمی بلیت و سڕەگرتن'}
               {activeTab === 'external' && '📋 داتای دەرەکی (سەربەخۆ)'}
               {activeTab === 'special' && '⭐ دۆسیە تایبەتەکان (VIP)'}
               {activeTab === 'daily' && 'داخڵکردنی خێرا (ڕۆژانە)'}
@@ -1077,6 +1061,31 @@ export default function AdminDashboard({
                     }`}>
                     {records.length}
                   </span>
+                </button>
+
+                {/* Queue & Ticket System Tab Button */}
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('queue'); setIsSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between p-3 rounded-2xl text-xs sm:text-sm font-black transition-all ${activeTab === 'queue'
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-lg shadow-amber-500/30 ring-2 ring-amber-400/70'
+                    : 'text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 border border-amber-300/50 dark:border-amber-500/25'
+                    }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div className={`p-2 rounded-xl ${activeTab === 'queue' ? 'bg-slate-950/85 text-amber-400' : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'}`}>
+                      <Ticket className="w-4 h-4" />
+                    </div>
+                    <div className="text-right">
+                      <div className="flex items-center gap-1.5">
+                        <span>سیستەمی بلیت و سڕەگرتن 🎟️</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${activeTab === 'queue' ? 'bg-slate-950/20 text-slate-950' : 'bg-amber-500/25 text-amber-900 dark:text-amber-200'}`}>ژووری ١٨</span>
+                      </div>
+                      <div className={`text-[10px] font-normal ${activeTab === 'queue' ? 'text-slate-900' : 'text-slate-400'}`}>
+                        ڕاکێشانی بلیت (Kiosk)، تەلەفزیۆن و پشکنین بە کلیک
+                      </div>
+                    </div>
+                  </div>
                 </button>
 
                 {/* Isolated External Tracking (Daily Excel) Tab Button */}
@@ -1328,6 +1337,34 @@ export default function AdminDashboard({
                   )}
 
                   <a
+                    href="/?queue=kiosk"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setIsSidebarOpen(false)}
+                    className="w-full flex items-center justify-between p-3 rounded-2xl text-xs font-black bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 shadow-md active:scale-98 transition-all"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Ticket className="w-4 h-4 shrink-0" />
+                      <span>شاشەی سەربەخۆی ڕاکێشانی بلیت (Kiosk)</span>
+                    </div>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-950/20">تەچ</span>
+                  </a>
+
+                  <a
+                    href="/?queue=check"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setIsSidebarOpen(false)}
+                    className="w-full flex items-center justify-between p-3 rounded-2xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white shadow-md active:scale-98 transition-all"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <SearchCheck className="w-4 h-4 shrink-0" />
+                      <span>شاشەی پشکنینی بلیت بە کلیک (سڕە)</span>
+                    </div>
+                    <span className="text-xs">🔍</span>
+                  </a>
+
+                  <a
                     href="/poster.html"
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1383,6 +1420,20 @@ export default function AdminDashboard({
         </div>
       )}
 
+      {/* View Queue: Queue & Ticket Management System (ژووری ١٨ و بەشەکان) */}
+      {activeTab === 'queue' && (
+        <Suspense fallback={
+          <div className="min-h-[40vh] flex items-center justify-center">
+            <div className="flex items-center gap-3 px-6 py-4 rounded-2xl ios-glass border border-amber-500/30 text-xs font-black text-amber-700 dark:text-amber-300">
+              <div className="w-5 h-5 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
+              <span>بارکردنی سیستەمی بلیت و سڕەگرتن...</span>
+            </div>
+          </div>
+        }>
+          <QueueManagerTab onShowToast={onShowToast} />
+        </Suspense>
+      )}
+
       {/* View 0: 100% Isolated External Tracking (Daily Excel) Tab */}
       {activeTab === 'external' && (
         <Suspense fallback={
@@ -1397,6 +1448,8 @@ export default function AdminDashboard({
             externalRecords={externalRecords}
             externalMeta={externalMeta}
             room19Records={records}
+            initialSearch={crossTabQuery.tab === 'external' ? crossTabQuery.term : ''}
+            initialSearchNonce={crossTabQuery.tab === 'external' ? crossTabQuery.nonce : 0}
             allowImport={allowImport}
             allowCreate={allowCreate}
             allowEdit={allowEdit}
@@ -1645,7 +1698,7 @@ export default function AdminDashboard({
           <div className="p-4 sm:p-5.5 rounded-[26px] ios-glass space-y-3.5 shadow-xl">
             <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
 
-              {/* Search input with Cyber Glow */}
+              {/* Ultra-Smart Search Input with Intent Detection + Ctrl+K */}
               <div className={`relative flex-1 rounded-2xl transition-colors duration-200 ${
                 isSearchFocused ? 'ring-2 ring-amber-500/40 shadow-[0_0_20px_rgba(245,158,11,0.25)]' : ''
               }`}>
@@ -1655,19 +1708,38 @@ export default function AdminDashboard({
                   <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-500 pointer-events-none" />
                 )}
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={searchTerm}
                   onFocus={() => setIsSearchFocused(true)}
-                  onBlur={() => setIsSearchFocused(false)}
+                  onBlur={() => {
+                    setIsSearchFocused(false);
+                    if (searchTerm.trim().length >= 2) {
+                      setRecentSearches(saveRecentSearch(searchTerm));
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && searchTerm.trim().length >= 2) {
+                      setRecentSearches(saveRecentSearch(searchTerm));
+                    } else if (e.key === 'Escape') {
+                      setSearchTerm('');
+                    }
+                  }}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="گەڕانی زیرەک: ناو (وەک ڕێبین)، ژمارەی فایل، مۆبایل، ئەژمار (ID)، یان وەرگرەوە..."
-                  className="w-full pr-11 pl-20 py-2.5 sm:py-3.5 bg-white/70 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-2xl text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:border-amber-500 backdrop-blur-md transition-all"
+                  placeholder="گەڕانی زیرەک (Ctrl+K): ناو (کوردی یان عەرەبی)، مۆبایل یان ٤ ژمارەی کۆتایی، ئەژمار (ID)، یان «ناو + ژمارە»..."
+                  className="w-full pr-11 pl-32 sm:pl-44 py-2.5 sm:py-3.5 bg-white/70 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-2xl text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:border-amber-500 backdrop-blur-md transition-all"
                 />
                 <div className="absolute left-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                  {!parsedSearchQuery.isEmpty && parsedSearchQuery.intent?.label && (
+                    <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap">
+                      {parsedSearchQuery.intent.label}
+                    </span>
+                  )}
                   {searchTerm && (
                     <button
                       type="button"
                       onClick={() => setSearchTerm('')}
+                      title="پاککردنەوە (Esc)"
                       className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-xl cursor-pointer"
                     >
                       <X className="w-4 h-4" />
@@ -1730,8 +1802,104 @@ export default function AdminDashboard({
 
             </div>
 
+            {/* Smart 1-Click Search Scope Pills + Recent Searches */}
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5 text-[11px]">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { id: 'ALL', label: '🔍 گەڕانی هەموو خانەکان' },
+                  { id: 'NAME', label: '👤 تەنها ناو' },
+                  { id: 'PHONE', label: '📱 تەنها مۆبایل' },
+                  { id: 'ACCOUNT', label: '🔢 تەنها ئەژمار (ID)' },
+                  { id: 'FILE', label: '📁 تەنها ژ. فایل' },
+                ].map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => {
+                      setSearchScope(sc.id);
+                      searchInputRef.current?.focus();
+                    }}
+                    className={`px-2.5 py-1 rounded-xl font-bold border transition-all cursor-pointer active:scale-95 ${
+                      searchScope === sc.id
+                        ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-sm shadow-amber-500/25'
+                        : 'bg-white/70 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-amber-400'
+                    }`}
+                  >
+                    {sc.label}
+                  </button>
+                ))}
+              </div>
+
+              {recentSearches.length > 0 && !searchTerm && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-slate-400 dark:text-slate-500 font-bold text-[10px]">دوایین گەڕان:</span>
+                  {recentSearches.slice(0, 4).map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      onClick={() => setSearchTerm(term)}
+                      className="px-2 py-0.5 rounded-lg bg-slate-100/90 dark:bg-slate-800/80 hover:bg-amber-100 dark:hover:bg-amber-500/20 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 font-bold text-[10px] transition cursor-pointer"
+                    >
+                      {term}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setRecentSearches(clearRecentSearches())}
+                    title="سڕینەوەی مێژووی گەڕان"
+                    className="p-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Cross-Database Smart Discovery Banner (VIP / External Excel / Trash) */}
+            {!parsedSearchQuery.isEmpty && (crossTabHits.special > 0 || crossTabHits.external > 0 || crossTabHits.trash > 0) && (
+              <div className="flex items-center gap-2 flex-wrap px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-cyan-50 via-amber-50/70 to-indigo-50 dark:from-cyan-950/35 dark:via-amber-950/20 dark:to-indigo-950/35 border border-cyan-300/60 dark:border-cyan-500/30 text-xs">
+                <span className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                  لە بەشەکانی دیکەشدا دۆزرایەوە:
+                </span>
+
+                {crossTabHits.external > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToCrossTabSearch('external', searchTerm)}
+                    className="px-2.5 py-1 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-[11px] inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer active:scale-95"
+                  >
+                    <span>📋 داتای دەرەکی ئێکسڵ ({crossTabHits.external})</span>
+                    <span>←</span>
+                  </button>
+                )}
+
+                {crossTabHits.special > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToCrossTabSearch('special', searchTerm)}
+                    className="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer active:scale-95"
+                  >
+                    <span>⭐ دۆسیە تایبەتەکان - VIP ({crossTabHits.special})</span>
+                    <span>←</span>
+                  </button>
+                )}
+
+                {crossTabHits.trash > 0 && allowDelete && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToCrossTabSearch('trash', searchTerm)}
+                    className="px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer active:scale-95"
+                  >
+                    <span>🗑️ سەبەتەی سڕاوەکان ({crossTabHits.trash})</span>
+                    <span>←</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Active Filters Badges Indicator */}
-            {(statusFilter !== 'ALL' || dataFilter !== 'ALL' || searchTerm) && (
+            {(statusFilter !== 'ALL' || dataFilter !== 'ALL' || searchTerm || searchScope !== 'ALL') && (
               <div className="flex items-center gap-2 flex-wrap pt-1 text-xs border-t border-slate-100 dark:border-slate-800/80">
                 <span className="text-slate-500 dark:text-slate-400 font-bold flex items-center gap-1">
                   <Filter className="w-3.5 h-3.5" /> فلتەرە چالاکەکان:
@@ -1774,7 +1942,7 @@ export default function AdminDashboard({
 
                 <button
                   type="button"
-                  onClick={() => { setStatusFilter('ALL'); setDataFilter('ALL'); setSearchTerm(''); }}
+                  onClick={() => { setStatusFilter('ALL'); setDataFilter('ALL'); setSearchTerm(''); setSearchScope('ALL'); }}
                   className="text-rose-600 dark:text-rose-400 hover:underline font-bold mr-auto"
                 >
                   پاککردنەوەی هەموو فلتەرەکان
@@ -2136,14 +2304,31 @@ export default function AdminDashboard({
                             )}
                           </td>
 
-                          {/* Name */}
+                          {/* Name + Smart Match-Reason Badges */}
                           <td className="p-2.5 text-right">
                             {(record.citizenName && record.citizenName !== 'هاوبەشی کارەبا' && record.citizenName.trim() !== '') ? (
-                              <span className="font-black text-slate-900 dark:text-white text-xs block truncate max-w-[140px] group-hover:text-amber-600 dark:group-hover:text-amber-300 transition-colors" title={record.citizenName}>
+                              <span className="font-black text-slate-900 dark:text-white text-xs block truncate max-w-[155px] group-hover:text-amber-600 dark:group-hover:text-amber-300 transition-colors" title={record.citizenName}>
                                 {record.citizenName}
                               </span>
                             ) : (
                               <span className="text-slate-400 italic text-xs">هاوبەشی کارەبا</span>
+                            )}
+                            {!parsedSearchQuery.isEmpty && matchReasonsMap.get(record.id)?.length > 0 && (
+                              <div className="flex items-center gap-1 flex-wrap mt-1">
+                                {matchReasonsMap.get(record.id).slice(0, 2).map((code) => {
+                                  const meta = MATCH_REASON_LABELS[code];
+                                  if (!meta) return null;
+                                  return (
+                                    <span
+                                      key={code}
+                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-md border text-[9px] font-black ${meta.cls}`}
+                                    >
+                                      <span>{meta.icon}</span>
+                                      <span>{meta.label}</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
                             )}
                           </td>
 
@@ -2598,6 +2783,8 @@ export default function AdminDashboard({
         <SpecialFilesTab
           records={records}
           activeStaff={activeStaff}
+          initialSearch={crossTabQuery.tab === 'special' ? crossTabQuery.term : ''}
+          initialSearchNonce={crossTabQuery.tab === 'special' ? crossTabQuery.nonce : 0}
           onToggleSpecial={handleToggleSpecial}
           onUpdateStatus={handleStatusChangeWithStaff || onUpdateStatus}
           onSaveRecord={onSaveRecord}
@@ -2640,6 +2827,8 @@ export default function AdminDashboard({
       {activeTab === 'trash' && allowDelete && (
         <TrashTab
           trashRecords={trashRecords}
+          initialSearch={crossTabQuery.tab === 'trash' ? crossTabQuery.term : ''}
+          initialSearchNonce={crossTabQuery.tab === 'trash' ? crossTabQuery.nonce : 0}
           onRestoreRecord={onRestoreRecord}
           onBatchRestore={onBatchRestore}
           onPermanentDelete={onPermanentDelete}

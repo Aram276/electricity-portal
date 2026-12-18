@@ -19,6 +19,12 @@ import {
 import { subscribeToActivityLogs } from '../utils/cloudSync';
 import { exportToExcel } from '../utils/excelHelper';
 import { formatKurdistanDateTime } from '../utils/dateUtils';
+import {
+  matchSmartPhone,
+  normalizeKurdishArabic,
+  parseSmartQuery,
+  toKurdishArabicSkeleton,
+} from '../utils/smartSearchEngine';
 
 function formatLogTimestamp(ts) {
   if (!ts) return '';
@@ -37,14 +43,22 @@ export default function ActivityLogTab() {
     return () => unsub();
   }, []);
 
+  const parsedLogQuery = parseSmartQuery(searchTerm);
   const filteredLogs = logs.filter(log => {
     if (typeFilter !== 'ALL' && log.type !== typeFilter) return false;
-    if (searchTerm) {
-      const q = searchTerm.toLowerCase();
-      const titleMatch = String(log.title || '').toLowerCase().includes(q);
-      const userMatch = String(log.user || '').toLowerCase().includes(q);
-      const detailsMatch = JSON.stringify(log.details || '').toLowerCase().includes(q);
-      return titleMatch || userMatch || detailsMatch;
+    if (!parsedLogQuery.isEmpty) {
+      const blob = `${log.title || ''} ${log.user || ''} ${JSON.stringify(log.details || '')}`;
+      const normBlob = normalizeKurdishArabic(blob);
+      const skelBlob = toKurdishArabicSkeleton(normBlob);
+      const hitDigits = parsedLogQuery.digits && (normBlob.includes(parsedLogQuery.digits) || matchSmartPhone(blob, parsedLogQuery.raw));
+      const hitWords =
+        parsedLogQuery.textQuery.words.length > 0 &&
+        parsedLogQuery.textQuery.words.every(
+          (w, idx) =>
+            normBlob.includes(w) ||
+            (parsedLogQuery.textQuery.skelWords[idx] && skelBlob.includes(parsedLogQuery.textQuery.skelWords[idx]))
+        );
+      return Boolean(hitDigits || hitWords);
     }
     return true;
   });

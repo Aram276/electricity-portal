@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue, useRef } from 'react';
+import React, { useState, useMemo, useDeferredValue, useRef, useEffect } from 'react';
 import {
   FileSpreadsheet,
   UploadCloud,
@@ -36,6 +36,11 @@ import {
   parseExternalTrackingFile,
   exportExternalTrackingToExcel
 } from '../utils/externalTrackingExcel';
+import {
+  buildExternalSearchIndex,
+  parseSmartQuery,
+  scoreExternalSearchIndex,
+} from '../utils/smartSearchEngine';
 
 function normalizeKurdishSimple(str) {
   if (!str) return '';
@@ -57,6 +62,8 @@ export default function ExternalTrackingTab({
   externalRecords = [],
   externalMeta = null,
   room19Records = [],
+  initialSearch = '',
+  initialSearchNonce = 0,
   allowImport = false,
   allowCreate = false,
   allowEdit = false,
@@ -78,8 +85,16 @@ export default function ExternalTrackingTab({
   const [isDragging, setIsDragging] = useState(false);
 
   // Filter & pagination state
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(() => initialSearch || '');
+  const [searchScope, setSearchScope] = useState('ALL'); // 'ALL' | 'NAME' | 'PHONE' | 'ACCOUNT'
   const deferredSearch = useDeferredValue(searchTerm);
+
+  useEffect(() => {
+    if (initialSearchNonce && initialSearch) {
+      setSearchTerm(initialSearch);
+      setCurrentPage(1);
+    }
+  }, [initialSearch, initialSearchNonce]);
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'DONE' | 'PENDING'
   const [room19Filter, setRoom19Filter] = useState('ALL'); // 'ALL' | 'READY_FOR_ROOM19' | 'IN_ROOM19' | 'NOT_IN_ROOM19'
   const [caseFilter, setCaseFilter] = useState('ALL');
@@ -116,26 +131,18 @@ export default function ExternalTrackingTab({
           break;
         }
       }
-      const phoneCore = getExternalPhoneCore(rec.phoneNumber);
-      const altPhoneCore = getExternalPhoneCore(rec.altPhone);
       const caseInfo = translateExternalCase(rec.caseReason, 'ku');
-      const fuzzyName = normalizeKurdishSimple(rec.citizenName);
-      const fuzzyNote = normalizeKurdishSimple(rec.note);
-      const fuzzyCase = normalizeKurdishSimple(
-        `${rec.caseReason || ''} ${caseInfo?.label || ''}`
+      const searchIdx = buildExternalSearchIndex(
+        rec,
+        caseInfo?.label || '',
+        room19Match?.fileNumber || ''
       );
 
       return {
         rec,
         idx,
         tokens,
-        accSearch: tokens.join(' '),
-        phoneCore,
-        altPhoneCore,
-        fuzzyName,
-        fuzzyNote,
-        fuzzyCase,
-        codeLower: toLatinDigits(String(rec.code || '')).toLowerCase(),
+        searchIdx,
         dateStr: String(rec.date || ''),
         caseInfo,
         room19Match
@@ -199,61 +206,63 @@ export default function ExternalTrackingTab({
     return { total, done, pending, inRoom19, readyForRoom19, withDate, withoutDate: total - withDate, uniqueCases, uniqueDates };
   }, [indexedExternal]);
 
-  // Filtered & sorted list (defaults to newest rows first so dated entries appear immediately on Page 1!)
+  const parsedExternalQuery = useMemo(
+    () => parseSmartQuery(deferredSearch),
+    [deferredSearch]
+  );
+
+  // Filtered & sorted list (ranked by smart relevance when searching, newest/oldest otherwise)
   const filteredItems = useMemo(() => {
-    const rawQ = deferredSearch.trim();
-    const qDigits = toLatinDigits(rawQ).replace(/[^0-9]/g, '');
-    const qPhone = getExternalPhoneCore(rawQ);
-    const qFuzzy = normalizeKurdishSimple(rawQ);
+    const pq = parsedExternalQuery;
+    const scored = [];
 
-    const matched = indexedExternal.filter(item => {
-      if (statusFilter === 'DONE' && item.rec.status !== 'DONE') return false;
-      if (statusFilter === 'PENDING' && item.rec.status !== 'PENDING') return false;
+    for (let i = 0; i < indexedExternal.length; i++) {
+      const item = indexedExternal[i];
+      if (statusFilter === 'DONE' && item.rec.status !== 'DONE') continue;
+      if (statusFilter === 'PENDING' && item.rec.status !== 'PENDING') continue;
 
-      if (room19Filter === 'IN_ROOM19' && !item.room19Match) return false;
-      if (room19Filter === 'NOT_IN_ROOM19' && item.room19Match) return false;
-      if (room19Filter === 'READY_FOR_ROOM19' && (item.rec.status !== 'DONE' || item.room19Match)) return false;
+      if (room19Filter === 'IN_ROOM19' && !item.room19Match) continue;
+      if (room19Filter === 'NOT_IN_ROOM19' && item.room19Match) continue;
+      if (room19Filter === 'READY_FOR_ROOM19' && (item.rec.status !== 'DONE' || item.room19Match)) continue;
 
-      if (caseFilter !== 'ALL' && String(item.rec.caseReason || '').trim() !== caseFilter) return false;
+      if (caseFilter !== 'ALL' && String(item.rec.caseReason || '').trim() !== caseFilter) continue;
 
-      if (dateFilter === 'HAS_DATE' && !item.dateStr) return false;
-      if (dateFilter === 'NO_DATE' && item.dateStr) return false;
-      if (dateFilter !== 'ALL' && dateFilter !== 'HAS_DATE' && dateFilter !== 'NO_DATE' && item.dateStr !== dateFilter) return false;
+      if (dateFilter === 'HAS_DATE' && !item.dateStr) continue;
+      if (dateFilter === 'NO_DATE' && item.dateStr) continue;
+      if (dateFilter !== 'ALL' && dateFilter !== 'HAS_DATE' && dateFilter !== 'NO_DATE' && item.dateStr !== dateFilter) continue;
 
-      if (rawQ) {
-        const hitAcc = qDigits.length >= 3 && item.accSearch.includes(qDigits);
-        const hitPhone = qPhone.length >= 3 && (item.phoneCore.includes(qPhone) || item.altPhoneCore.includes(qPhone));
-        const hitCode = qFuzzy && item.codeLower.includes(qFuzzy);
-        const hitName = qFuzzy && item.fuzzyName.includes(qFuzzy);
-        const hitCase = qFuzzy && item.fuzzyCase.includes(qFuzzy);
-        const hitNote = qFuzzy && item.fuzzyNote.includes(qFuzzy);
-        const hitDate = qFuzzy && item.dateStr.includes(qFuzzy);
-        const hitRoom19File = item.room19Match && qDigits && String(item.room19Match.fileNumber || '').includes(qDigits);
-
-        if (!(hitAcc || hitPhone || hitCode || hitName || hitCase || hitNote || hitDate || hitRoom19File)) {
-          return false;
-        }
+      if (!pq.isEmpty) {
+        const { score } = scoreExternalSearchIndex(item.searchIdx, pq, searchScope);
+        if (score <= 0) continue;
+        scored.push({ item, score });
+      } else {
+        scored.push({ item, score: 0 });
       }
+    }
 
-      return true;
-    });
-
-    if (sortOrder === 'newest') {
-      matched.sort((a, b) => {
-        const rA = Number(a.rec.rowIndex) || a.idx;
-        const rB = Number(b.rec.rowIndex) || b.idx;
+    if (!pq.isEmpty) {
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        const rA = Number(a.item.rec.rowIndex) || a.item.idx;
+        const rB = Number(b.item.rec.rowIndex) || b.item.idx;
+        return rB - rA;
+      });
+    } else if (sortOrder === 'newest') {
+      scored.sort((a, b) => {
+        const rA = Number(a.item.rec.rowIndex) || a.item.idx;
+        const rB = Number(b.item.rec.rowIndex) || b.item.idx;
         return rB - rA;
       });
     } else {
-      matched.sort((a, b) => {
-        const rA = Number(a.rec.rowIndex) || a.idx;
-        const rB = Number(b.rec.rowIndex) || b.idx;
+      scored.sort((a, b) => {
+        const rA = Number(a.item.rec.rowIndex) || a.item.idx;
+        const rB = Number(b.item.rec.rowIndex) || b.item.idx;
         return rA - rB;
       });
     }
 
-    return matched;
-  }, [indexedExternal, deferredSearch, statusFilter, room19Filter, caseFilter, dateFilter, sortOrder]);
+    return scored.map((s) => s.item);
+  }, [indexedExternal, parsedExternalQuery, searchScope, statusFilter, room19Filter, caseFilter, dateFilter, sortOrder]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -717,10 +726,15 @@ export default function ExternalTrackingTab({
             type="text"
             value={searchTerm}
             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
-            placeholder="گەڕانی خێرا بە ژمارەی ئەژمار (ID)، مۆبایل، ناو، بەروار، کۆدی d، یان هۆکار..."
-            className="w-full pr-14 pl-28 py-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-950 border-2 border-cyan-500/35 hover:border-cyan-500/60 focus:border-cyan-500 focus:ring-4 focus:ring-cyan-500/15 text-slate-900 dark:text-white placeholder-slate-400 text-sm sm:text-base font-bold focus:outline-none transition-all shadow-inner"
+            placeholder="گەڕانی زیرەک: ئەژمار (یان کۆتایی ئەژمار)، مۆبایل، ناوی کوردی/عەرەبی، بەروار، کۆد، یان «ناو + ژمارە»..."
+            className="w-full pr-14 pl-44 py-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-950 border-2 border-cyan-500/35 hover:border-cyan-500/60 focus:border-cyan-500 focus:ring-4 focus:ring-cyan-500/15 text-slate-900 dark:text-white placeholder-slate-400 text-sm sm:text-base font-bold focus:outline-none transition-all shadow-inner"
           />
           <div className="absolute left-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+            {!parsedExternalQuery.isEmpty && parsedExternalQuery.intent?.label && (
+              <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap">
+                {parsedExternalQuery.intent.label}
+              </span>
+            )}
             {searchTerm && (
               <button
                 type="button"
@@ -735,6 +749,29 @@ export default function ExternalTrackingTab({
               {filteredItems.length.toLocaleString('en-US')} ئەنجام
             </span>
           </div>
+        </div>
+
+        {/* Smart Scope Pills */}
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          {[
+            { id: 'ALL', label: '🔍 هەمووی' },
+            { id: 'ACCOUNT', label: '🔢 تەنها ئەژمار (ID)' },
+            { id: 'PHONE', label: '📱 تەنها مۆبایل' },
+            { id: 'NAME', label: '👤 تەنها ناو' },
+          ].map((sc) => (
+            <button
+              key={sc.id}
+              type="button"
+              onClick={() => { setSearchScope(sc.id); setCurrentPage(1); }}
+              className={`px-2.5 py-1 rounded-xl font-bold border transition cursor-pointer ${
+                searchScope === sc.id
+                  ? 'bg-cyan-600 text-white border-cyan-600 shadow-sm'
+                  : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-cyan-400'
+              }`}
+            >
+              {sc.label}
+            </button>
+          ))}
         </div>
 
         {/* Row 2: Clean Spacious Filter Grid */}

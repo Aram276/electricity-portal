@@ -51,6 +51,30 @@ const RecordModal = lazy(() => import('./components/RecordModal'));
 const DeliveryModal = lazy(() => import('./components/DeliveryModal'));
 const PrintReceiptModal = lazy(() => import('./components/PrintReceiptModal'));
 const RunakiSmartScanner = lazy(() => import('./components/RunakiSmartScanner'));
+const QueueKioskView = lazy(() => import('./components/QueueKioskView'));
+const QueueCheckView = lazy(() => import('./components/QueueCheckView'));
+const QueueDisplayView = lazy(() => import('./components/QueueDisplayView'));
+
+function detectQueueRoute() {
+  try {
+    const path = window.location.pathname.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+    const params = new URLSearchParams(window.location.search);
+    const q = (params.get('queue') || '').toLowerCase();
+    const ticket = params.get('ticket') || '';
+
+    if (q === 'kiosk' || path.includes('queue-kiosk') || hash.includes('queue-kiosk')) {
+      return { mode: 'kiosk', ticket: '' };
+    }
+    if (q === 'display' || path.includes('queue-display') || hash.includes('queue-display')) {
+      return { mode: 'display', ticket: '' };
+    }
+    if (q === 'check' || path.includes('queue-check') || hash.includes('queue-check')) {
+      return { mode: 'check', ticket };
+    }
+  } catch (e) {}
+  return { mode: null, ticket: '' };
+}
 
 function LoadingFallback() {
   return (
@@ -138,6 +162,7 @@ export default function App() {
 
   // Toast notification
   const [toast, setToast] = useState(null);
+  const [queueRoute, setQueueRoute] = useState(() => detectQueueRoute());
   const [isAdminPath, setIsAdminPath] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [language, setLanguage] = useState(() => {
@@ -160,6 +185,8 @@ export default function App() {
         path.includes('citizen') ||
         hash.includes('citizen') ||
         search.includes('citizen');
+
+      setQueueRoute(detectQueueRoute());
 
       if (isCitizenExplicit) {
         setCurrentView('citizen');
@@ -1333,6 +1360,50 @@ export default function App() {
     }
   };
 
+  const handleQueueNavigate = (mode, ticketCode = '') => {
+    if (mode === 'admin') {
+      window.history.pushState({}, '', '/');
+      setQueueRoute({ mode: null, ticket: '' });
+      return;
+    }
+    const nextUrl =
+      mode === 'check' && ticketCode
+        ? `/?queue=check&ticket=${encodeURIComponent(ticketCode)}`
+        : `/?queue=${mode}`;
+    window.history.pushState({}, '', nextUrl);
+    setQueueRoute({ mode, ticket: ticketCode || '' });
+  };
+
+  if (queueRoute.mode === 'kiosk') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<LoadingFallback />}>
+          <QueueKioskView onNavigateMode={handleQueueNavigate} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  if (queueRoute.mode === 'display') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<LoadingFallback />}>
+          <QueueDisplayView />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  if (queueRoute.mode === 'check') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<LoadingFallback />}>
+          <QueueCheckView initialTicket={queueRoute.ticket} onNavigateMode={handleQueueNavigate} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <div className="relative min-h-screen flex flex-col font-kurdish antialiased bg-[#f4f7fb] dark:bg-[#060a15] text-slate-900 dark:text-slate-100 transition-colors duration-300 overflow-x-hidden w-full max-w-[100vw]">
 
@@ -1451,6 +1522,7 @@ export default function App() {
                 onToggleExternalStatus={handleToggleExternalStatus}
                 onClearExternalTracking={handleClearExternalTracking}
                 onPromoteExternalToRoom19={handlePromoteExternalToRoom19}
+                onShowToast={showToast}
               />
             </Suspense>
           </ErrorBoundary>

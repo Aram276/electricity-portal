@@ -25,6 +25,11 @@ import {
 } from 'lucide-react';
 import { STATUS_CONFIG, getRecordKYC } from '../constants/status';
 import { exportToExcel } from '../utils/excelHelper';
+import {
+  buildArchiveSearchIndex,
+  parseSmartQuery,
+  scoreArchiveSearchIndex,
+} from '../utils/smartSearchEngine';
 import runakiLogo from '../assets/runaki-logo.png';
 
 function toLatinDigits(str) {
@@ -178,15 +183,11 @@ export default function ArchiveBoxesModal({ isOpen, onClose, records = [] }) {
     }
 
     if (searchTerm.trim() || filterFileType !== 'ALL') {
-      const q = searchTerm.trim().toLowerCase();
+      const pq = parseSmartQuery(searchTerm);
       list = list.map(b => ({
         ...b,
         records: b.records.filter(r => {
-          const matchQ = !q || 
-            String(r.fileNumber).includes(q) || 
-            String(r.citizenName || '').toLowerCase().includes(q) || 
-            String(r.accountNumber || '').includes(q) || 
-            matchFlexiblePhone(r.phoneNumber, q);
+          const matchQ = pq.isEmpty || scoreArchiveSearchIndex(buildArchiveSearchIndex(r), pq, 'ALL').score > 0;
           const matchType = filterFileType === 'ALL' || 
             (filterFileType === 'YELLOW_FOLDER' && r.fileType === 'YELLOW_FOLDER') ||
             (filterFileType === 'PAPER' && r.fileType !== 'YELLOW_FOLDER');

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import { 
   Trash2, 
   RotateCcw, 
@@ -18,6 +18,11 @@ import {
   XCircle
 } from 'lucide-react';
 import { STATUS_CONFIG, FILE_TYPES } from '../constants/status';
+import {
+  buildArchiveSearchIndex,
+  parseSmartQuery,
+  scoreArchiveSearchIndex,
+} from '../utils/smartSearchEngine';
 
 // Convert numerals
 function toLatinDigits(str) {
@@ -83,30 +88,42 @@ function normalizeKurdish(str) {
 
 export default function TrashTab({
   trashRecords = [],
+  initialSearch = '',
+  initialSearchNonce = 0,
   onRestoreRecord,
   onBatchRestore,
   onPermanentDelete,
   onBatchPermanentDelete,
   onEmptyTrash
 }) {
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(() => initialSearch || '');
   const deferredSearch = useDeferredValue(searchTerm);
   const [selectedIds, setSelectedIds] = useState([]);
   const [confirmModal, setConfirmModal] = useState(null); // { type: 'empty' | 'permanent' | 'batch_permanent', payload }
 
-  // Filtered trash records
+  useEffect(() => {
+    if (initialSearchNonce && initialSearch) {
+      setSearchTerm(initialSearch);
+    }
+  }, [initialSearch, initialSearchNonce]);
+
+  const indexedTrash = useMemo(
+    () => (trashRecords || []).map((r) => ({ r, idx: buildArchiveSearchIndex(r) })),
+    [trashRecords]
+  );
+
+  // Filtered & Ranked trash records (now includes accountNumber, notes, multi-phone & Kurdish<->Arabic names!)
   const filteredTrash = useMemo(() => {
-    if (!deferredSearch.trim()) return trashRecords;
-    const rawSearch = deferredSearch.trim();
-    const query = normalizeKurdish(rawSearch);
-    return trashRecords.filter(r => {
-      const fileNum = normalizeKurdish(r.fileNumber);
-      const name = normalizeKurdish(r.citizenName);
-      const deletedBy = normalizeKurdish(r.deletedBy);
-      const matchPhone = matchFlexiblePhone(r.phoneNumber, rawSearch);
-      return fileNum.includes(query) || name.includes(query) || matchPhone || deletedBy.includes(query);
-    });
-  }, [trashRecords, deferredSearch]);
+    const pq = parseSmartQuery(deferredSearch);
+    if (pq.isEmpty) return trashRecords;
+    const scored = [];
+    for (const { r, idx } of indexedTrash) {
+      const { score } = scoreArchiveSearchIndex(idx, pq, 'ALL');
+      if (score > 0) scored.push({ r, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((s) => s.r);
+  }, [trashRecords, indexedTrash, deferredSearch]);
 
   const allSelected = filteredTrash.length > 0 && selectedIds.length === filteredTrash.length;
 

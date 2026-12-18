@@ -37,6 +37,13 @@ import {
   extractAccountTokens,
   getExternalPhoneCore
 } from '../utils/externalTrackingUtils';
+import {
+  buildArchiveSearchIndex,
+  buildExternalSearchIndex,
+  parseSmartQuery,
+  scoreArchiveSearchIndex,
+  scoreExternalSearchIndex,
+} from '../utils/smartSearchEngine';
 import RoonakiLogo from './RoonakiLogo';
 import confetti from 'canvas-confetti';
 import HolographicTiltCard from './HolographicTiltCard';
@@ -181,35 +188,19 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
   const totalCompletedAll = useMemo(() => (records || []).filter(r => r.status === 'COMPLETED' || r.status === 'DELIVERED').length, [records]);
   const totalInProgressAll = useMemo(() => (records || []).filter(r => r.status === 'IN_PROGRESS' || r.status === 'RETURNED' || r.status === 'NOT_CONTACTED').length, [records]);
 
-  // Pre-index records for blazing fast 60FPS search without repeated regex calculations
+  // Pre-index records for blazing fast 60FPS smart search (Kurdish<->Arabic bridge + Multi-Phone + Multi-Account + Typos)
   const indexedRecords = useMemo(() => {
     const list = Array.isArray(records) ? records : [];
     return list.map(r => {
       if (!r || typeof r !== 'object') return null;
-      const fileStr = toLatinDigits(String(r.fileNumber || '')).trim().toLowerCase();
-      const accStr = toLatinDigits(String(r.accountNumber || '')).trim();
-      const recPhone = normalizeIraqiPhone(r.phoneNumber);
-      const citizenName = String(r.citizenName || '').trim();
-      const receiverName = String(r.receiverName || '').trim();
-      const fuzzyName = normalizeKurdishFuzzy(citizenName);
-      const compactFuzzyName = fuzzyName.replace(/\s+/g, '');
-      const fuzzyReceiver = normalizeKurdishFuzzy(receiverName);
-      const compactReceiver = fuzzyReceiver.replace(/\s+/g, '');
+      const searchIdx = buildArchiveSearchIndex(r);
       const isPNull = isPhoneMissing(r);
       const isINull = isIdMissing(r);
 
       return {
         record: r,
         isDeleted: Boolean(r.isDeleted),
-        fileStr,
-        accStr,
-        recPhone,
-        citizenName,
-        receiverName,
-        fuzzyName,
-        compactFuzzyName,
-        fuzzyReceiver,
-        compactReceiver,
+        searchIdx,
         isPhoneMissing: isPNull,
         isIdMissing: isINull
       };
@@ -226,25 +217,18 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
     return list.map(r => {
       if (!r || typeof r !== 'object') return null;
       const tokens = extractAccountTokens(r.accountNumber);
-      const phoneCore = getExternalPhoneCore(r.phoneNumber);
-      const altPhoneCore = getExternalPhoneCore(r.altPhone);
-      const citizenName = String(r.citizenName || '').trim();
-      const fuzzyName = normalizeKurdishFuzzy(citizenName);
-      const compactFuzzyName = fuzzyName.replace(/\s+/g, '');
+      const caseInfo = translateExternalCase(r.caseReason, 'ku');
+      const searchIdx = buildExternalSearchIndex(r, caseInfo?.label || '');
 
       return {
         record: r,
         tokens,
-        accSearch: tokens.join(' '),
-        phoneCore,
-        altPhoneCore,
-        fuzzyName,
-        compactFuzzyName
+        searchIdx
       };
     }).filter(Boolean);
   }, [externalRecords]);
 
-  // Perform Smart Ranked Search (Super-optimized in-memory scan, <1ms)
+  // Perform Smart Ranked Search (Unified Ultra-Smart Engine, <2ms)
   const executeSearch = (searchQuery, currentMode) => {
     try {
       const rawQuery = (searchQuery || '').trim();
@@ -274,12 +258,17 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
 
       setHasSearched(true);
 
-      const latinQuery = toLatinDigits(rawQuery);
-      const fuzzyQ = normalizeKurdishFuzzy(rawQuery);
-      const compactFuzzyQ = fuzzyQ.replace(/\s+/g, '');
-      const cleanDigitsQ = latinQuery.replace(/[^0-9]/g, '');
-      const queryPhone = normalizeIraqiPhone(rawQuery);
-      const queryWords = fuzzyQ.split(' ').filter(Boolean);
+      const pq = parseSmartQuery(rawQuery);
+      const engineScope =
+        currentMode === 'NAME'
+          ? 'NAME'
+          : currentMode === 'PHONE'
+          ? 'PHONE'
+          : currentMode === 'ID'
+          ? 'ACCOUNT'
+          : currentMode === 'FILE'
+          ? 'FILE'
+          : 'ALL';
 
       const scoredMatches = [];
 
@@ -292,81 +281,7 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
         if (currentMode === 'MISSING_ID' && !r.isIdMissing) continue;
         if (currentMode === 'MISSING_ANY' && (!r.isPhoneMissing && !r.isIdMissing)) continue;
 
-        let score = 0;
-
-        // ── 1. EXACT FILE NUMBER (Highest Priority: 1000 points) ──
-        if (cleanDigitsQ && (r.fileStr === cleanDigitsQ || r.fileStr === compactFuzzyQ)) {
-          score = Math.max(score, 1000);
-        }
-
-        // ── 2. EXACT PHONE NUMBER OR EXACT SUBSCRIBER NUMBER (950 / 930 points) ──
-        if (queryPhone && queryPhone.length >= 7) {
-          if (r.recPhone === queryPhone) {
-            score = Math.max(score, 950);
-          } else if (r.recPhone.endsWith(queryPhone)) {
-            score = Math.max(score, 930);
-          }
-        }
-
-        // ── 3. EXACT ACCOUNT NUMBER (900 points) ──
-        if (cleanDigitsQ && cleanDigitsQ.length >= 6 && r.accStr === cleanDigitsQ) {
-          score = Math.max(score, 900);
-        }
-
-        // ── 4. EXACT CITIZEN NAME (850 points) ──
-        if (fuzzyQ && (r.fuzzyName === fuzzyQ || r.compactFuzzyName === compactFuzzyQ)) {
-          score = Math.max(score, 850);
-        }
-
-        // ── 5. NAME ALL WORDS MATCH (750 points) ──
-        if (queryWords.length > 0 && queryWords.every(w => r.fuzzyName.includes(w))) {
-          score = Math.max(score, 750);
-        }
-
-        // ── 6. RECEIVER NAME MATCH (700 points) ──
-        if (queryWords.length > 0 && queryWords.every(w => r.fuzzyReceiver.includes(w))) {
-          score = Math.max(score, 700);
-        }
-
-        // ── 7. NAME STARTS WITH QUERY (650 points) ──
-        if (fuzzyQ && (r.fuzzyName.startsWith(fuzzyQ) || r.compactFuzzyName.startsWith(compactFuzzyQ))) {
-          score = Math.max(score, 650);
-        }
-
-        // ── 8. NAME SUBSTRING MATCH (500 points) ──
-        if (fuzzyQ && (r.fuzzyName.includes(fuzzyQ) || r.compactFuzzyName.includes(compactFuzzyQ))) {
-          score = Math.max(score, 500);
-        }
-
-        // ── 9. PARTIAL PHONE MATCH (only if queryPhone has at least 3 digits, 450 points) ──
-        if (queryPhone && queryPhone.length >= 3 && (r.recPhone.includes(queryPhone) || r.recPhone.endsWith(queryPhone))) {
-          score = Math.max(score, 450);
-        }
-
-        // ── 10. PARTIAL ACCOUNT NUMBER (only if digits >= 4, 350 points) ──
-        if (cleanDigitsQ && cleanDigitsQ.length >= 4 && r.accStr.includes(cleanDigitsQ)) {
-          score = Math.max(score, 350);
-        }
-
-        // ── 11. FILE NUMBER STARTS WITH (only if digits >= 1, 300 points) ──
-        if (cleanDigitsQ && r.fileStr.startsWith(cleanDigitsQ)) {
-          score = Math.max(score, 300);
-        }
-
-        // ── 12. MODE-SPECIFIC ENFORCEMENT ──
-        if (currentMode === 'NAME' && !(r.fuzzyName.includes(fuzzyQ) || r.compactFuzzyName.includes(compactFuzzyQ) || (queryWords.length > 0 && queryWords.every(w => r.fuzzyName.includes(w))))) {
-          continue;
-        }
-        if (currentMode === 'FILE' && !(r.fileStr === cleanDigitsQ || r.fileStr.includes(cleanDigitsQ))) {
-          continue;
-        }
-        if (currentMode === 'PHONE' && !(queryPhone && queryPhone.length >= 3 && (r.recPhone.includes(queryPhone) || r.recPhone.endsWith(queryPhone)))) {
-          continue;
-        }
-        if (currentMode === 'ID' && !(cleanDigitsQ && cleanDigitsQ.length >= 3 && r.accStr.includes(cleanDigitsQ))) {
-          continue;
-        }
-
+        const { score } = scoreArchiveSearchIndex(r.searchIdx, pq, engineScope);
         if (score > 0) {
           scoredMatches.push({ record: r.record, score });
         }
@@ -399,6 +314,7 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
           extractAccountTokens(rec?.accountNumber).forEach(tok => room19MatchedTokens.add(tok));
         });
 
+        const extScope = engineScope === 'FILE' ? 'ALL' : engineScope;
         const extScored = [];
         for (let i = 0; i < indexedExternalRecords.length; i++) {
           const item = indexedExternalRecords[i];
@@ -409,49 +325,7 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
             continue;
           }
 
-          let score = 0;
-          const allowAcc = currentMode === 'ALL' || currentMode === 'ID';
-          const allowPhone = currentMode === 'ALL' || currentMode === 'PHONE';
-          const allowName = currentMode === 'ALL' || currentMode === 'NAME';
-
-          if (allowAcc && cleanDigitsQ) {
-            if (cleanDigitsQ.length >= 6 && item.tokens.includes(cleanDigitsQ)) {
-              score = Math.max(score, 950);
-            } else if (cleanDigitsQ.length >= 5 && item.accSearch.includes(cleanDigitsQ)) {
-              score = Math.max(score, 450);
-            }
-          }
-
-          if (allowPhone && queryPhone) {
-            if (queryPhone.length >= 7) {
-              if (item.phoneCore === queryPhone || item.altPhoneCore === queryPhone) {
-                score = Math.max(score, 920);
-              } else if (
-                (item.phoneCore && item.phoneCore.endsWith(queryPhone)) ||
-                (item.altPhoneCore && item.altPhoneCore.endsWith(queryPhone))
-              ) {
-                score = Math.max(score, 880);
-              }
-            } else if (queryPhone.length >= 4) {
-              if (
-                (item.phoneCore && item.phoneCore.includes(queryPhone)) ||
-                (item.altPhoneCore && item.altPhoneCore.includes(queryPhone))
-              ) {
-                score = Math.max(score, 420);
-              }
-            }
-          }
-
-          if (allowName && fuzzyQ && fuzzyQ.length >= 2 && item.fuzzyName) {
-            if (item.fuzzyName === fuzzyQ || item.compactFuzzyName === compactFuzzyQ) {
-              score = Math.max(score, 850);
-            } else if (queryWords.length > 0 && queryWords.every(w => item.fuzzyName.includes(w))) {
-              score = Math.max(score, 720);
-            } else if (item.fuzzyName.includes(fuzzyQ) || item.compactFuzzyName.includes(compactFuzzyQ)) {
-              score = Math.max(score, 480);
-            }
-          }
-
+          const { score } = scoreExternalSearchIndex(item.searchIdx, pq, extScope);
           if (score > 0) {
             extScored.push({ record: item.record, score });
           }
