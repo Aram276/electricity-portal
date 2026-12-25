@@ -28,7 +28,11 @@ import {
   LogIn,
   LogOut,
   RotateCcw,
-  X
+  X,
+  LayoutGrid,
+  Table2,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { formatKurdistanDateTime, toLatinDigits } from '../utils/dateUtils';
 import { getTranslation } from '../utils/translations';
@@ -176,6 +180,8 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
   const [extDisplayLimit, setExtDisplayLimit] = useState(15);
   const [hasSearched, setHasSearched] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
+  const [viewMode, setViewMode] = useState('table'); // ALWAYS defaults to 'table' (خشتە); user can opt into 'cards' (کارت)
+  const [expandedRowId, setExpandedRowId] = useState(null);
   const inputRef = useRef(null);
   const resultsRef = useRef(null);
 
@@ -231,6 +237,7 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
   // Perform Smart Ranked Search (Unified Ultra-Smart Engine, <2ms)
   const executeSearch = (searchQuery, currentMode) => {
     try {
+      setExpandedRowId(null);
       const rawQuery = (searchQuery || '').trim();
       
       // If no text query: in missing modes, display all records in that category
@@ -918,7 +925,7 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap justify-center sm:justify-end">
             {completedCount > 0 && (
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/30 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -931,12 +938,324 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
                 <span><AnimatedCounter value={inProgressCount} duration={700} /> {isAr ? 'قيد الإنجاز (Not Done)' : 'پێنەدراوەتەوە (Not Done)'}</span>
               </span>
             )}
+
+            {/* Table / Cards View Switcher (Always defaults to Table!) */}
+            <div
+              className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-700/80 shadow-inner"
+              role="group"
+              aria-label={isAr ? 'طريقة العرض' : 'شێوازی پیشاندان'}
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === 'table'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span>{isAr ? 'جدول' : 'خشتە'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('cards')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === 'cards'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>{isAr ? 'بطاقات' : 'کارت'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Render Each Matching File Result with Staggered Cascade Animation & 3D Lift */}
-      {hasSearched && searchResults.length > 0 && (
+      {/* DEFAULT VIEW: Clean Scannable Table View (خشتە) */}
+      {hasSearched && searchResults.length > 0 && viewMode === 'table' && (
+        <div className="space-y-4 animate-fadeIn">
+          <div className="rounded-2xl sm:rounded-3xl bg-white dark:bg-slate-900 border-2 border-slate-200/90 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="sm:hidden px-3 py-1.5 bg-amber-50/80 dark:bg-amber-950/30 border-b border-amber-200/70 dark:border-amber-500/20 text-[11px] font-bold text-amber-800 dark:text-amber-300 text-center">
+              {isAr ? '← اسحب الجدول يميناً ويساراً لعرض جميع الأعمدة →' : '← خشتەکە ڕابکێشە بۆ بینینی هەموو ستوونەکان →'}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse min-w-[820px]">
+                <thead>
+                  <tr className="bg-slate-100/95 dark:bg-slate-950/90 border-b-2 border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs font-black text-slate-700 dark:text-slate-300">
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">{isAr ? 'رقم الإضبارة' : 'ژ. فایل'}</th>
+                    <th className="py-3.5 px-3 whitespace-nowrap">{isAr ? 'اسم المواطن / النوع' : 'ناوی هاووڵاتی / جۆر'}</th>
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">{isAr ? 'رقم الحساب (ID)' : 'ژمارەی ئەژمار (ID)'}</th>
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">{isAr ? 'رقم الهاتف' : 'ژمارەی مۆبایل'}</th>
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">{isAr ? 'الحالة و KYC' : 'دۆخی فایل و KYC'}</th>
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">{isAr ? 'التاريخ / الأرشيف' : 'بەروار / سندوق'}</th>
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">{isAr ? 'الإجراءات' : 'کردارەکان'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs sm:text-sm">
+                  {searchResults.slice(0, displayLimit).map((result, index) => {
+                    const status = getStatusDetails(result.status);
+                    const rowKey = result.id || `row-${index}`;
+                    const isExpanded = expandedRowId === rowKey;
+                    const isYellow = result.isFolder === true || result.fileType === 'YELLOW_FOLDER';
+                    const isKycOk = Boolean(
+                      result.isKycDone ||
+                        result.kycStatus === 'DONE' ||
+                        result.status === 'COMPLETED' ||
+                        result.status === 'DELIVERED'
+                    );
+
+                    return (
+                      <React.Fragment key={rowKey}>
+                        <tr
+                          className={`transition-colors ${
+                            isExpanded
+                              ? 'bg-amber-50/75 dark:bg-amber-950/20'
+                              : index % 2 === 0
+                              ? 'bg-white dark:bg-slate-900 hover:bg-amber-50/40 dark:hover:bg-slate-800/50'
+                              : 'bg-slate-50/60 dark:bg-slate-950/35 hover:bg-amber-50/40 dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          {/* File Number + Copy */}
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <span className="font-mono font-black text-sm px-2.5 py-1 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-500/40 shadow-xs">
+                                {result.fileNumber}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => handleCopyFileNumber(result.id, result.fileNumber, e)}
+                                className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer"
+                                title={isAr ? 'نسخ رقم الإضبارة' : 'کۆپیکردنی ژمارەی فایل'}
+                              >
+                                {copiedId === result.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                              </button>
+                              {result.isSpecial && (
+                                <span title={getSpecialCategoryLabel(result.specialCategory, isAr)} className="text-amber-500 text-xs">⭐</span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Citizen Name + File Type */}
+                          <td className="py-3 px-3">
+                            <div className="font-black text-slate-900 dark:text-white leading-snug">
+                              {result.citizenName && result.citizenName !== 'هاوبەشی کارەبا' && result.citizenName.trim() !== ''
+                                ? result.citizenName
+                                : (isAr ? 'مشترك كهرباء' : 'هاوبەشی کارەبا')}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                              <span
+                                className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                                  isYellow
+                                    ? 'bg-amber-100/90 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-500/40'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                                }`}
+                              >
+                                {isYellow ? (isAr ? '📁 فايل أصفر' : '📁 فایلی زەرد') : (isAr ? '📄 أوراق' : '📄 ئەوراق')}
+                              </span>
+                              {result.receiverName && (
+                                <span className="text-[10px] font-bold text-blue-700 dark:text-blue-400">
+                                  {isAr ? 'المستلم:' : 'وەرگر:'} {result.receiverName}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Account ID */}
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            {isIdMissing(result) ? (
+                              <span className="inline-block px-2 py-0.5 rounded-lg text-[11px] font-bold bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-500/30">
+                                {isAr ? 'لا يوجد' : 'نیە'}
+                              </span>
+                            ) : (
+                              <div className="inline-flex items-center gap-1">
+                                <span className="font-mono font-bold text-slate-900 dark:text-amber-300 text-xs sm:text-sm">
+                                  {result.accountNumber}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyFileNumber(`acc-${result.id}`, result.accountNumber, e)}
+                                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer"
+                                  title={isAr ? 'نسخ رقم الحساب' : 'کۆپیکردنی ئەژمار'}
+                                >
+                                  {copiedId === `acc-${result.id}` ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Phone Number */}
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            {isPhoneMissing(result) ? (
+                              <span className="inline-block px-2 py-0.5 rounded-lg text-[11px] font-bold bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-500/30">
+                                {isAr ? 'لا يوجد' : 'نیە'}
+                              </span>
+                            ) : (
+                              <div className="inline-flex items-center gap-1">
+                                <span className="font-mono font-bold text-slate-800 dark:text-slate-200 text-xs sm:text-sm" dir="ltr">
+                                  {result.phoneNumber}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyFileNumber(`phone-${result.id}`, result.phoneNumber, e)}
+                                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer"
+                                  title={isAr ? 'نسخ رقم الهاتف' : 'کۆپیکردنی مۆبایل'}
+                                >
+                                  {copiedId === `phone-${result.id}` ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Status & KYC */}
+                          <td className="py-3 px-3 text-center">
+                            <div className="flex flex-col items-center gap-1">
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border whitespace-nowrap ${status.badgeClass}`}>
+                                {result.status === 'COMPLETED' && <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />}
+                                {result.status === 'IN_PROGRESS' && <Clock className="w-3 h-3 text-amber-600 dark:text-amber-400" />}
+                                {result.status === 'DELIVERED' && <PackageCheck className="w-3 h-3 text-blue-600 dark:text-blue-400" />}
+                                {result.status === 'RETURNED' && <RotateCcw className="w-3 h-3 text-purple-600 dark:text-purple-400" />}
+                                <span>{status.shortLabel}</span>
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
+                                  isKycOk
+                                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                                    : 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                                }`}
+                              >
+                                <ShieldCheck className="w-3 h-3" />
+                                <span>{isKycOk ? 'KYC ✅' : (isAr ? 'KYC عند الاستلام' : 'پێویست بە KYC')}</span>
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* Date / Archive Box */}
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <div className="text-[11px] font-mono font-bold text-slate-800 dark:text-slate-200">
+                              {result.deliveredDate
+                                ? formatKurdistanDateTime(result.deliveredDate)
+                                : result.submissionDate || (result.createdAt ? new Date(result.createdAt).toISOString().slice(0, 10) : '—')}
+                            </div>
+                            <div className="text-[10px] font-bold text-amber-700 dark:text-amber-400 mt-0.5">
+                              {result.archiveLocation || (isAr ? `صندوق ${result.fileNumber}` : `سندوقی ${result.fileNumber}`)}
+                            </div>
+                          </td>
+
+                          {/* Quick Row Actions (Print + Inline Expand Details) */}
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenPrintModal(result)}
+                                className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500 text-amber-800 hover:text-slate-950 dark:text-amber-300 dark:hover:text-slate-950 border border-amber-400/50 text-[11px] font-black inline-flex items-center gap-1 transition-all cursor-pointer active:scale-95"
+                                title={isAr ? 'طباعة بطاقة المراجعة' : 'پرێنتکردنی کارتی سەردان'}
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>{isAr ? 'طباعة' : 'پرێنت'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedRowId(isExpanded ? null : rowKey)}
+                                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black inline-flex items-center gap-1 transition-all cursor-pointer active:scale-95 ${
+                                  isExpanded
+                                    ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 border-slate-900 dark:border-amber-500'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
+                                }`}
+                              >
+                                <span>{isAr ? 'التفاصيل' : 'وردەکاری'}</span>
+                                {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+
+                        {/* Expandable Inline Full Timeline & Notes Sub-row */}
+                        {isExpanded && (
+                          <tr className="bg-amber-50/50 dark:bg-slate-950/70">
+                            <td colSpan={7} className="p-4 border-t border-amber-200/70 dark:border-amber-500/20">
+                              <div className="space-y-3 text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="font-black text-slate-900 dark:text-white flex items-center gap-2">
+                                    <span>{status.label}</span>
+                                    <span className="text-slate-400">•</span>
+                                    <span className="text-emerald-700 dark:text-emerald-400">{status.citizenAction}</span>
+                                  </div>
+                                  <div className="text-slate-600 dark:text-slate-300 font-semibold">
+                                    {result.department || (isAr ? 'مبيعات الطاقة ٢' : 'فرۆشیاری وزە ٢')}
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30">
+                                    <div className="text-[10px] font-black text-emerald-800 dark:text-emerald-400">{isAr ? '١. الإدخال' : '١. داخیلکردن'}</div>
+                                    <div className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">
+                                      {result.submissionDate || (result.createdAt ? new Date(result.createdAt).toISOString().slice(0, 10) : 'تۆمارکراو')}
+                                    </div>
+                                  </div>
+                                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                                    <div className="text-[10px] font-black text-amber-800 dark:text-amber-400">{isAr ? '٢. خروج مؤقت' : '٢. بردنەدەرەوە'}</div>
+                                    <div className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">
+                                      {result.temporaryCheckoutDate || (isAr ? 'لم يخرج' : 'نەبراوەتە دەرەوە')}
+                                    </div>
+                                  </div>
+                                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                                    <div className="text-[10px] font-black text-sky-800 dark:text-sky-400">{isAr ? '٣. إعادة للغرفة 19' : '٣. هێنانەوە بۆ ١٩'}</div>
+                                    <div className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">
+                                      {result.returnDate || (result.temporaryCheckoutDate ? (isAr ? 'بانتظار الإعادة' : 'چاوەڕوانی هێنانەوە') : (isAr ? 'بالدائرة' : 'لە فەرمانگەیە'))}
+                                    </div>
+                                  </div>
+                                  <div className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/30">
+                                    <div className="text-[10px] font-black text-blue-800 dark:text-blue-400">
+                                      {result.status === 'DELIVERED' ? (isAr ? '٤. التسليم النهائي' : '٤. تەسلیمکردنەوە') : (isAr ? '٤. الإنجاز' : '٤. تەواوبوون')}
+                                    </div>
+                                    <div className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">
+                                      {result.status === 'DELIVERED'
+                                        ? (result.deliveredDate ? result.deliveredDate.slice(0, 10) : (isAr ? 'تم التسليم' : 'تەسلیمکراوە'))
+                                        : result.status === 'COMPLETED'
+                                        ? (result.completionDate || (isAr ? 'منجز' : 'تەواوبووە'))
+                                        : (isAr ? 'قيد العمل' : 'هێشتا نەگەیشتووە')}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {(result.specialNote || result.notes) && (
+                                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
+                                    <span className="font-black text-amber-700 dark:text-amber-400">{isAr ? 'ملاحظة: ' : 'تێبینی: '}</span>
+                                    <span>{result.specialNote || result.notes}</span>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {searchResults.length > displayLimit && (
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => setDisplayLimit(prev => prev + 50)}
+                className="px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm shadow-xl shadow-amber-500/25 transition-all duration-200 active:scale-95 cursor-pointer"
+              >
+                {isAr ? `عرض (${searchResults.length - displayLimit}) معاملة إضافية...` : `پیشاندانی (${searchResults.length - displayLimit}) فایلی تری دۆزراوە...`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* OPTIONAL CARD VIEW (Only when user explicitly switches to کارت) */}
+      {hasSearched && searchResults.length > 0 && viewMode === 'cards' && (
         <div className="space-y-8 animate-fadeIn">
           {searchResults.slice(0, displayLimit).map((result, index) => {
             const status = getStatusDetails(result.status);
@@ -1338,13 +1657,119 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
               </div>
             </div>
 
-            <span className="px-3 py-1 rounded-full text-[11px] font-black bg-cyan-100 dark:bg-cyan-500/20 text-cyan-900 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-500/40 self-start sm:self-center shrink-0">
-              {isAr ? 'متابعة منفصلة' : 'بەدواداچوونی سەربەخۆ'}
-            </span>
+            <div className="flex items-center gap-2 flex-wrap self-start sm:self-center shrink-0">
+              <span className="px-3 py-1 rounded-full text-[11px] font-black bg-cyan-100 dark:bg-cyan-500/20 text-cyan-900 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-500/40">
+                {isAr ? 'متابعة منفصلة' : 'بەدواداچوونی سەربەخۆ'}
+              </span>
+
+              <div className="inline-flex items-center p-1 rounded-xl bg-white/90 dark:bg-slate-950 border border-cyan-300/70 dark:border-cyan-500/30 shadow-inner">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer ${
+                    viewMode === 'table'
+                      ? 'bg-cyan-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'جدول' : 'خشتە'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer ${
+                    viewMode === 'cards'
+                      ? 'bg-cyan-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'بطاقات' : 'کارت'}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Render Each External Tracking Card */}
-          <div className="space-y-4">
+          {/* DEFAULT EXTERNAL TRACKING TABLE VIEW (خشتە) */}
+          {viewMode === 'table' ? (
+            <div className="rounded-2xl sm:rounded-3xl bg-white dark:bg-slate-900 border-2 border-cyan-400/50 dark:border-cyan-500/40 shadow-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-right border-collapse min-w-[740px]">
+                  <thead>
+                    <tr className="bg-cyan-50/90 dark:bg-slate-950/90 border-b-2 border-cyan-200/80 dark:border-cyan-900/50 text-[11px] sm:text-xs font-black text-slate-700 dark:text-slate-300">
+                      <th className="py-3 px-3 text-center whitespace-nowrap">{isAr ? 'الحالة' : 'دۆخ'}</th>
+                      <th className="py-3 px-3 text-center whitespace-nowrap">{isAr ? 'رقم الحساب (ID)' : 'ژمارەی ئەژمار (ID)'}</th>
+                      <th className="py-3 px-3 text-center whitespace-nowrap">{isAr ? 'رقم الهاتف' : 'مۆبایل'}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{isAr ? 'اسم المواطن' : 'ناوی هاووڵاتی'}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{isAr ? 'السبب / المرحلة' : 'هۆکار / قۆناغ'}</th>
+                      <th className="py-3 px-3 text-center whitespace-nowrap">{isAr ? 'التاريخ' : 'بەروار'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs sm:text-sm">
+                    {externalSearchResults.slice(0, extDisplayLimit).map((ext, idx) => {
+                      const isDone = ext.status === 'DONE';
+                      const caseInfo = translateExternalCase(ext.caseReason, language);
+
+                      return (
+                        <tr
+                          key={ext.id || idx}
+                          className={
+                            idx % 2 === 0
+                              ? 'bg-white dark:bg-slate-900 hover:bg-cyan-50/40 dark:hover:bg-slate-800/50'
+                              : 'bg-slate-50/60 dark:bg-slate-950/35 hover:bg-cyan-50/40 dark:hover:bg-slate-800/50'
+                          }
+                        >
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border ${
+                                isDone
+                                  ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-900 dark:text-emerald-200 border-emerald-400 dark:border-emerald-500/40'
+                                  : 'bg-amber-100 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 border-amber-400 dark:border-amber-500/40'
+                              }`}
+                            >
+                              {isDone ? (isAr ? '✅ مكتملة' : '✅ تەواو بووە') : (isAr ? '⏳ قيد العمل' : '⏳ تەواو نەبووە')}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <span className="font-mono font-black text-slate-900 dark:text-amber-300 text-xs sm:text-sm">
+                                {ext.accountNumber || (isAr ? 'غير مسجل' : 'نیە')}
+                              </span>
+                              {ext.accountNumber && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyFileNumber(`ext-acc-${ext.id}`, ext.accountNumber, e)}
+                                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-cyan-600 transition-colors cursor-pointer"
+                                  title={isAr ? 'نسخ رقم الحساب' : 'کۆپیکردنی ئەژمار'}
+                                >
+                                  {copiedId === `ext-acc-${ext.id}` ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-center whitespace-nowrap font-mono font-bold text-slate-800 dark:text-slate-200 text-xs sm:text-sm" dir="ltr">
+                            {ext.phoneNumber || (isAr ? 'غير مسجل' : 'نیە')}
+                          </td>
+                          <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">
+                            {ext.citizenName || (isAr ? 'مشترك كهرباء' : 'هاوبەشی کارەبا')}
+                          </td>
+                          <td className="py-3 px-3 text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {caseInfo ? caseInfo.label : (isDone ? (isAr ? 'بانتظار الغرفة ١٩' : 'چاوەڕوانی ژووری ١٩') : (isAr ? 'قيد المتابعة' : 'لە قۆناغی کارکردندایە'))}
+                          </td>
+                          <td className="py-3 px-3 text-center whitespace-nowrap font-mono font-bold text-slate-700 dark:text-slate-300 text-xs">
+                            {ext.date || (isAr ? 'محدّث' : 'نوێکراوە')}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            /* OPTIONAL EXTERNAL TRACKING CARD VIEW */
+            <div className="space-y-4">
             {externalSearchResults.slice(0, extDisplayLimit).map((ext, idx) => {
               const isDone = ext.status === 'DONE';
               const caseInfo = translateExternalCase(ext.caseReason, language);
@@ -1490,7 +1915,8 @@ export default function CitizenSearch({ records, externalRecords = [], onOpenPri
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
 
           {externalSearchResults.length > extDisplayLimit && (
             <div className="text-center pt-1">
